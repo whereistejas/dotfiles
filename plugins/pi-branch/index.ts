@@ -6,7 +6,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 import { forkSession, freshSessionFile, TOOL_NAME, textOf } from "./fork.ts";
 import { findSession, liveSessions, Mailbox, type Presence, register, send, shortId, unregister } from "./mailbox.ts";
-import { closeTerminal, openTerminal, requireNvim, showBuffer } from "./nvim.ts";
+import { closeTerminal, locateTerminal, openTerminal, requireNvim, showBuffer } from "./nvim.ts";
 import { resolvePath } from "./policy.ts";
 import { Receiver } from "./receiver.ts";
 import { adopt, branchesOf, locateSession, reopen, samePath, workspaceUsers } from "./resume.ts";
@@ -167,7 +167,7 @@ export default function (pi: ExtensionAPI) {
 		};
 		saveMeta(meta);
 		const cmd = piCommand(meta.workerFile, meta.model, { prompt: toolBrief(p.task, workspace, meta), tools: p.tools });
-		meta.buf = (await openTerminal({ name, cmd, cwd, exitFile: exitFile(meta.id), show: false })).buf;
+		meta.buf = (await openTerminal({ name, cmd, cwd, exitFile: exitFile(meta.id), show: false, orc: parentFile })).buf;
 		saveMeta(meta);
 		receiver?.add(meta);
 		startPolling();
@@ -194,7 +194,7 @@ export default function (pi: ExtensionAPI) {
 		const name = uniqueName(ctx, p.name, branchesOf(session.file));
 		const meta = reopen(session, receiverFile, { name, model: p.model, remote: p.remote, subagents: p.subagents });
 		const cmd = piCommand(meta.workerFile, meta.model, { name });
-		meta.buf = (await openTerminal({ name, cmd, cwd: meta.cwd, exitFile: exitFile(meta.id), show: false })).buf;
+		meta.buf = (await openTerminal({ name, cmd, cwd: meta.cwd, exitFile: exitFile(meta.id), show: false, orc: receiverFile })).buf;
 		saveMeta(meta);
 		receiver?.add(meta);
 		startPolling();
@@ -202,7 +202,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	/** Makes a running session, whoever started it, a goblin of this session, without restarting it. */
-	function adoptLive(ctx: ExtensionContext, p: AdoptParams): string {
+	async function adoptLive(ctx: ExtensionContext, p: AdoptParams): Promise<string> {
 		const receiverFile = ctx.sessionManager.getSessionFile();
 		if (!receiverFile) throw new Error("adopting needs a saved session");
 		if (!p.session?.trim()) throw new Error("adopt needs the live session's name, id or file");
@@ -219,15 +219,30 @@ export default function (pi: ExtensionAPI) {
 			throw new Error(`"${live.name}" is this session's own Orc`);
 		}
 		const name = uniqueName(ctx, p.name, branchesOf(session.file));
-		const meta = adopt(session, receiverFile, { name, remote: p.remote, subagents: p.subagents });
+		const meta = await located(adopt(session, receiverFile, { name, remote: p.remote, subagents: p.subagents }), live.pid);
 		receiver?.remove(meta.id);
 		receiver?.add(meta);
 		startPolling();
-		return `Adopted live session ${session.id} as goblin "${name}" (${meta.workspace ?? meta.cwd}). It reports here now; peek, steer and close work on it. It takes the name within a second; a pi that predates adopt does so only after /reload there.`;
+		const where = meta.buf === undefined ? "no terminal in this Neovim" : `nvim buffer ${meta.buf}`;
+		return `Adopted live session ${session.id} as goblin "${name}" (${where}, ${meta.workspace ?? meta.cwd}). It reports here now; peek, steer and close work on it. It takes the name within a second; a pi that predates adopt does so only after /reload there.`;
+	}
+
+	/**
+	 * `meta` with the buffer of its worker's terminal in this Neovim, tagged with its name and Orc. The recorded number
+	 * goes stale when a goblin is adopted from another Orc or Neovim.
+	 */
+	async function located(meta: Meta, pid?: number): Promise<Meta> {
+		if (!process.env.NVIM || meta.flow !== "tool") return meta;
+		pid ??= liveSessions().find((s) => s.file && samePath(s.file, meta.workerFile))?.pid;
+		const buf = await locateTerminal({ name: meta.name, buf: meta.buf, file: meta.workerFile, pid, orc: meta.receiverFile });
+		if (buf === meta.buf) return meta;
+		const healed = { ...meta, buf };
+		saveMeta(healed);
+		return healed;
 	}
 
 	async function close(ctx: ExtensionContext, name?: string): Promise<string> {
-		const meta = branchNamed(ctx, name);
+		const meta = await located(branchNamed(ctx, name));
 		if (stateOf(meta) === "running") throw new Error(`goblin "${meta.name}" is still running; steer it to stop first`);
 		receiver?.poll(ctx);
 		receiver?.remove(meta.id);
@@ -265,9 +280,9 @@ export default function (pi: ExtensionAPI) {
 		startPolling();
 	}
 
-	function listing(ctx: ExtensionContext): string {
+	async function listing(ctx: ExtensionContext): Promise<string> {
 		const file = ctx.sessionManager.getSessionFile();
-		const branches = related(ctx).map((m) => {
+		const branches = (await Promise.all(related(ctx).map((m) => located(m)))).map((m) => {
 			const how = m.resumed ? ", resumed" : m.adopted ? ", adopted" : "";
 			const role = m.workerFile === file ? "this session is that goblin" : `goblin, reports here${how}`;
 			return `${m.name}: ${stateOf(m)}, ${role}, buffer ${m.buf ?? "?"}, ${m.model ?? "default model"}, ${m.workspace ?? m.cwd}`;
@@ -336,10 +351,10 @@ Reports arrive as messages on their own. After start, resume or adopt, return co
 					text = await resume(ctx, params);
 					break;
 				case "adopt":
-					text = adoptLive(ctx, params);
+					text = await adoptLive(ctx, params);
 					break;
 				case "peek":
-					text = peek(branchNamed(ctx, params.name));
+					text = peek(await located(branchNamed(ctx, params.name)));
 					break;
 				case "steer": {
 					if (!params.message?.trim()) throw new Error("steer needs a message");
@@ -349,7 +364,7 @@ Reports arrive as messages on their own. After start, resume or adopt, return co
 					break;
 				}
 				case "list":
-					text = listing(ctx);
+					text = await listing(ctx);
 					break;
 				case "close":
 					text = await close(ctx, params.name);
@@ -372,11 +387,11 @@ Reports arrive as messages on their own. After start, resume or adopt, return co
 		background(ctx, args),
 	);
 	command("fg", "Show a goblin's terminal in this window (:b# to come back)", async (args, ctx) => {
-		const meta = branchNamed(ctx, args || undefined);
+		const meta = await located(branchNamed(ctx, args || undefined));
 		if (meta.buf === undefined) throw new Error(`"${meta.name}" has no terminal buffer`);
 		await showBuffer(meta.buf);
 	});
-	command("branches", "List this session's goblins", async (_args, ctx) => ctx.ui.notify(listing(ctx), "info"));
+	command("branches", "List this session's goblins", async (_args, ctx) => ctx.ui.notify(await listing(ctx), "info"));
 }
 
 function stateOf(meta: Meta): string {

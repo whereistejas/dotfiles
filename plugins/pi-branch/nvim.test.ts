@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { closeTerminal, openTerminal } from "./nvim.ts";
+import { closeTerminal, locateTerminal, openTerminal } from "./nvim.ts";
 
 const NAME = "doomed";
 const FILE = "/sessions/doomed.jsonl";
@@ -85,4 +85,67 @@ test("closing a branch leaves another terminal that took its old buffer number a
 	await closeTerminal({ name: NAME, buf: other, file: FILE });
 
 	assert.equal(expr(`bufexists(${other})`), "1");
+});
+
+/** A terminal whose job, `sh`, runs `sleep` as its child; named as a restored pi's when given its session file. */
+function piTerminal(file?: string): { buf: number; child: number } {
+	const buf = Number(expr(`luaeval('(function() local b = vim.api.nvim_create_buf(true, false) vim.api.nvim_buf_call(b, function() vim.fn.jobstart({ "sh", "-c", "sleep 60; true" }, { term = true }) end) return b end)()')`));
+	const job = Number(expr(`jobpid(getbufvar(${buf}, '&channel'))`));
+	if (file) expr(`luaeval('(function() vim.api.nvim_buf_set_name(${buf}, "term://${tmp}//${job}:pi --session ${file}") end)()')`);
+	let child = 0;
+	while (!child) child = Number(execFileSync("sh", ["-c", `pgrep -P ${job} || true`], { encoding: "utf8" }).trim().split("\n")[0]);
+	return { buf, child };
+}
+
+const tagOf = (buf: number) => expr(`getbufvar(${buf}, 'pi_branch')`);
+const orcOf = (buf: number) => expr(`getbufvar(${buf}, 'pi_orc')`);
+
+test("a started branch's terminal records its Orc", async () => {
+	const { buf } = await openTerminal({ name: "started", cmd: ["sleep", "60"], cwd: tmp, show: false, orc: "/sessions/orc.jsonl" });
+
+	assert.deepEqual({ tag: tagOf(buf), orc: orcOf(buf) }, { tag: "started", orc: "/sessions/orc.jsonl" });
+});
+
+test("locating an adopted branch finds the terminal its pi runs in and tags it", async () => {
+	const other = piTerminal("/sessions/other.jsonl");
+	const { buf, child } = piTerminal();
+
+	const found = await locateTerminal({ name: "adopted", buf: other.buf, file: "/sessions/adopted.jsonl", pid: child, orc: "/sessions/orc.jsonl" });
+
+	assert.deepEqual(
+		{ found, tag: tagOf(buf), orc: orcOf(buf), other: tagOf(other.buf) },
+		{ found: buf, tag: "adopted", orc: "/sessions/orc.jsonl", other: "" },
+	);
+});
+
+test("locating a branch whose pi has stopped finds its terminal by the session file in its name", async () => {
+	const { buf } = piTerminal("/sessions/stopped.jsonl");
+
+	const found = await locateTerminal({ name: "stopped", buf: buf + 100, file: "/sessions/stopped.jsonl" });
+
+	assert.deepEqual({ found, tag: tagOf(buf) }, { found: buf, tag: "stopped" });
+});
+
+test("locating a branch keeps its recorded terminal while that still carries its name", async () => {
+	const { buf } = await openTerminal({ name: "kept", cmd: ["sleep", "60"], cwd: tmp, show: false });
+
+	assert.equal(await locateTerminal({ name: "kept", buf, file: "/sessions/kept.jsonl" }), buf);
+});
+
+test("locating a branch with no terminal here finds none and tags nothing", async () => {
+	const other = piTerminal("/sessions/unrelated.jsonl");
+
+	const found = await locateTerminal({ name: "elsewhere", buf: other.buf, file: "/sessions/elsewhere.jsonl", pid: 1 });
+
+	assert.deepEqual({ found, tag: tagOf(other.buf) }, { found: undefined, tag: "" });
+});
+
+test("closing a located adopted branch wipes its terminal and leaves the one at its stale buffer number alone", async () => {
+	const stale = piTerminal("/sessions/stale-other.jsonl");
+	const { buf, child } = piTerminal();
+	const located = await locateTerminal({ name: "healed", buf: stale.buf, file: "/sessions/healed.jsonl", pid: child });
+
+	await closeTerminal({ name: "healed", buf: located, file: "/sessions/healed.jsonl" });
+
+	assert.deepEqual({ adopted: expr(`bufexists(${buf})`), stale: expr(`bufexists(${stale.buf})`) }, { adopted: "0", stale: "1" });
 });

@@ -31,7 +31,7 @@ temporary directory.
   the size of nvim's 5-row autocmd window and keeps it while hidden. Always pass
   `width`/`height`. At 5 rows, pi's TUI reprints its whole history on every frame,
   which makes the whole editor lag.
-- `b:pi_branch` marks a branch's terminal buffer.
+- `b:pi_branch` marks a branch's terminal buffer, and `b:pi_orc` holds its Orc's session file.
 
 ## pi runtime
 

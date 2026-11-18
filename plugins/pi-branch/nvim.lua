@@ -57,6 +57,7 @@ function M.open(a)
     })
   end)
   vim.b[buf].pi_branch = a.name
+  vim.b[buf].pi_orc = a.orc
   local own = a.show and show(buf, a.pids) or select(2, pi_window(a.pids))
   return { buf = buf, own = own }
 end
@@ -80,6 +81,53 @@ local function runs_branch(buf, a)
   end
   local session = vim.b[buf].pi_session
   return type(session) == "table" and session.file == a.file
+end
+
+-- The terminal running the branch's session: the one whose job is its pi or an
+-- ancestor of it, else one started with `--session <file>` or restored with it.
+local function session_terminal(a)
+  local jobs, by_file = {}, nil
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.bo[buf].buftype == "terminal" then
+      local ok, pid = pcall(vim.fn.jobpid, vim.bo[buf].channel)
+      if ok then
+        jobs[pid] = buf
+      end
+      local session = vim.b[buf].pi_session
+      local arg = vim.api.nvim_buf_get_name(buf):match("^term://.-//%d+:.-%-%-session%s+(%S+)")
+      if not by_file and ((type(session) == "table" and session.file == a.file) or arg == a.file) then
+        by_file = buf
+      end
+    end
+  end
+
+  local pid = a.pid
+  for _ = 1, 16 do
+    if not pid or pid <= 1 then
+      break
+    end
+    if jobs[pid] then
+      return jobs[pid]
+    end
+    local proc = vim.api.nvim_get_proc(pid)
+    pid = proc and proc.ppid
+  end
+  return by_file
+end
+
+-- The recorded buffer while it still carries the branch's name, else the
+-- terminal running its session, tagged with the branch and its Orc. Adopted
+-- branches record the buffer they had under their old Orc, maybe in another nvim.
+function M.locate(a)
+  local buf = a.buf
+  if not (buf and vim.api.nvim_buf_is_valid(buf) and vim.b[buf].pi_branch == a.name) then
+    buf = session_terminal(a)
+  end
+  if buf then
+    vim.b[buf].pi_branch = a.name
+    vim.b[buf].pi_orc = a.orc
+  end
+  return { buf = buf }
 end
 
 function M.close(a)

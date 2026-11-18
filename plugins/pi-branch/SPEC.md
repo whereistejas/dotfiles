@@ -145,6 +145,13 @@ starts, so every delegated session is a TUI the user can join.
   parent: … Incorporate at the next safe point; don't restart unless asked."
 - `branch({ action: "list" })` and `/branches`: name, role, status (starting/running/
   idle/cancelled/exited), buffer, model, cwd.
+- Each goblin's terminal buffer carries `b:pi_branch` (its name) and `b:pi_orc`
+  (its Orc's session file), set when `start` or `resume` opens it. `adopt`,
+  `list`, `peek`, `close` and `/fg` re-find the buffer when the recorded one no
+  longer carries the goblin's name: the terminal whose job is the goblin's pi or
+  one of its ancestors, else one whose name or `b:pi_session` has its session
+  file. They tag it, record its number, or record none when this nvim has no such
+  terminal.
 - `/fg <name>`: show that branch's buffer in the current window. The user can
   type into it directly (native pi steering). `:b#` goes back.
 
@@ -191,8 +198,10 @@ whose Orc died or was replaced, still working or waiting in its terminal.
   and for the caller's own Orc.
 - The session file comes from the session's presence: pi writes the file only
   once there's an answer, so it may not exist yet.
-- If the session already is a branch, its newest record stays: same id, workspace,
-  buffer and inboxes, with `receiverFile` set to the caller, the new `name`,
+- The session's terminal in the caller's nvim is found and tagged as for `list`
+  below; the buffer its old record names may belong to another nvim.
+- If the session already is a branch, its newest record stays: same id, workspace
+  and inboxes, with `receiverFile` set to the caller, the new `name`,
   `adopted: true` and `remote`/`subagents` changed only when given. Its worker keeps
   reporting to the same inbox, so this works even when the session runs an older
   version of this extension. Older records of the session are deleted, their
@@ -259,7 +268,7 @@ is handled and the branch's commits are integrated (or dropped):
 - Wipes the worker's terminal buffer, which ends its pi. After an nvim restart
   restores the worker into a new buffer, that buffer is found by its
   `b:pi_session.file`; the recorded buffer number is only trusted while it still
-  carries the branch's `b:pi_branch`.
+  carries the branch's `b:pi_branch`, and is re-found first as for `list`.
 - For a write branch, `agent-workspace remove`: stops the warm-up build, forgets
   the jj workspace (snapshotting any uncommitted edits into its commit, which
   stays in the repo) and deletes the folder. Skipped, and said so, while another
