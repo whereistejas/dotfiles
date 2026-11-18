@@ -19,6 +19,8 @@ export interface Meta {
 	subagents?: boolean;
 	/** Started with no conversation instead of a fork of the receiver's. */
 	fresh?: boolean;
+	/** An existing session reopened by `resume`. Its folder isn't the branch's to remove. */
+	resumed?: boolean;
 	/** nvim buffer of the worker's terminal. */
 	buf?: number;
 	createdAt: string;

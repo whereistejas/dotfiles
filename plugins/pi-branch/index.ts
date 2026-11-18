@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -6,12 +7,15 @@ import { Type } from "typebox";
 import { forkSession, freshSessionFile, TOOL_NAME, textOf } from "./fork.ts";
 import { findSession, liveSessions, Mailbox, type Presence, register, send, shortId, unregister } from "./mailbox.ts";
 import { closeTerminal, openTerminal, requireNvim, showBuffer } from "./nvim.ts";
+import { resolvePath } from "./policy.ts";
 import { Receiver } from "./receiver.ts";
+import { adopt, branchesOf, locateSession, samePath } from "./resume.ts";
 import { exitFile, inbox, listMetas, type Meta, newId, post, readJson, removeBranch, type Status, saveMeta, statusFile } from "./store.ts";
 import { BG_BRIEF, isBrief, toolBrief, Worker } from "./worker.ts";
 import { addWorkspace, removeWorkspace } from "./workspace.ts";
 
 const POLL_MS = 1000;
+const SESSIONS = path.join(os.homedir(), ".pi", "agent", "sessions");
 
 interface StartParams {
 	name?: string;
@@ -22,6 +26,15 @@ interface StartParams {
 	subagents?: boolean;
 	fresh?: boolean;
 	tools?: string[];
+}
+
+interface ResumeParams {
+	name?: string;
+	session?: string;
+	cwd?: string;
+	model?: string;
+	remote?: boolean;
+	subagents?: boolean;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -101,13 +114,13 @@ export default function (pi: ExtensionAPI) {
 
 	function branchNamed(ctx: ExtensionContext, name?: string): Meta {
 		const metas = related(ctx).filter((m) => !name || m.name === name);
-		if (metas.length !== 1) throw new Error(name ? `no branch named "${name}"` : "name a branch: there isn't exactly one");
+		if (metas.length !== 1) throw new Error(name ? `no goblin named "${name}"` : "name a goblin: there isn't exactly one");
 		return metas[0];
 	}
 
-	function uniqueName(ctx: ExtensionContext, wanted: string): string {
+	function uniqueName(ctx: ExtensionContext, wanted: string, replacing: Meta[] = []): string {
 		const base = wanted.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "branch";
-		const taken = new Set(related(ctx).map((m) => m.name));
+		const taken = new Set(related(ctx).filter((m) => !replacing.some((r) => r.id === m.id)).map((m) => m.name));
 		let name = base;
 		for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
 		return name;
@@ -133,18 +146,44 @@ export default function (pi: ExtensionAPI) {
 		saveMeta(meta);
 		receiver?.add(meta);
 		startPolling();
-		return `Started branch "${name}" (nvim buffer ${meta.buf}, model ${meta.model}${workspace ? `, workspace ${workspace.dir}` : ""}). Its report will arrive as a message; don't wait for it.`;
+		return `Started goblin "${name}" (nvim buffer ${meta.buf}, model ${meta.model}${workspace ? `, workspace ${workspace.dir}` : ""}). Its report will arrive as a message; don't wait for it.`;
+	}
+
+	/** Reopens a saved session as is (same id and history) and makes it a goblin of this session, whoever started it. */
+	async function resume(ctx: ExtensionContext, p: ResumeParams): Promise<string> {
+		requireNvim();
+		const receiverFile = ctx.sessionManager.getSessionFile();
+		if (!receiverFile) throw new Error("resuming needs a saved session");
+		if (!p.session?.trim()) throw new Error("resume needs a session id or file");
+		const session = locateSession(p.session.trim(), SESSIONS, ctx.cwd);
+		if (!fs.existsSync(session.cwd)) throw new Error(`session ${session.id}'s folder ${session.cwd} is gone`);
+		if (p.cwd && !samePath(resolvePath(p.cwd, ctx.cwd), session.cwd)) {
+			throw new Error(`session ${session.id} runs in the folder it recorded, ${session.cwd}, not ${p.cwd}`);
+		}
+		const live = liveSessions().find((s) => s.id === session.id);
+		if (live) throw new Error(`session ${session.id} is still running as "${live.name}"; steer it if it's your goblin, else message it with send`);
+		const previous = branchesOf(session.file);
+		const name = uniqueName(ctx, p.name ?? previous.at(-1)?.name ?? "goblin", previous);
+		const meta = adopt(session, receiverFile, { name, model: p.model, remote: p.remote, subagents: p.subagents });
+		meta.buf = (await openTerminal({ name, cmd: piCommand(meta.workerFile, meta.model), cwd: meta.cwd, exitFile: exitFile(meta.id), show: false })).buf;
+		saveMeta(meta);
+		receiver?.add(meta);
+		startPolling();
+		return `Resumed session ${session.id} as goblin "${name}" (nvim buffer ${meta.buf}, ${meta.cwd}). It reports here now; steer it to give it work. close leaves its folder in place.`;
 	}
 
 	async function close(ctx: ExtensionContext, name?: string): Promise<string> {
 		const meta = branchNamed(ctx, name);
-		if (stateOf(meta) === "running") throw new Error(`"${meta.name}" is still running; steer it to stop first`);
+		if (stateOf(meta) === "running") throw new Error(`goblin "${meta.name}" is still running; steer it to stop first`);
 		receiver?.poll(ctx);
 		receiver?.remove(meta.id);
 		await closeTerminal({ name: meta.name, buf: meta.buf, file: meta.workerFile });
 		if (meta.workspace) await removeWorkspace(meta.workspace);
 		removeBranch(meta.id);
-		return `Closed "${meta.name}": wiped its terminal buffer${meta.workspace ? ` and removed its workspace ${meta.workspace}; its commits stay in the repo` : ""}.`;
+		const folder = meta.workspace
+			? ` and removed its workspace ${meta.workspace}; its commits stay in the repo`
+			: meta.resumed ? `; ${meta.cwd} stays, since resuming didn't create it` : "";
+		return `Closed goblin "${meta.name}": wiped its terminal buffer${folder}.`;
 	}
 
 	/** The running turn carries on here as a worker; the user continues in a fork that ends at their last message. */
@@ -174,14 +213,14 @@ export default function (pi: ExtensionAPI) {
 	function listing(ctx: ExtensionContext): string {
 		const file = ctx.sessionManager.getSessionFile();
 		const branches = related(ctx).map((m) => {
-			const role = m.workerFile === file ? "this session is its worker" : "reports here";
+			const role = m.workerFile === file ? "this session is that goblin" : `goblin, reports here${m.resumed ? ", resumed" : ""}`;
 			return `${m.name}: ${stateOf(m)}, ${role}, buffer ${m.buf ?? "?"}, ${m.model ?? "default model"}, ${m.workspace ?? m.cwd}`;
 		});
 		const sessions = liveSessions()
 			.filter((s) => s.id !== self?.id)
 			.map((s) => `${s.name} (id ${shortId(s.id)}): ${s.cwd}`);
 		return [
-			branches.length ? branches.join("\n") : "No branches.",
+			branches.length ? branches.join("\n") : "No goblins.",
 			sessions.length ? `Other live sessions:\n${sessions.join("\n")}` : "No other live sessions.",
 		].join("\n\n");
 	}
@@ -197,28 +236,32 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: TOOL_NAME,
 		label: "Branch",
-		description: `Fork this conversation, or start a fresh one, in a background pi session (a Neovim terminal buffer) that works on a task and reports back here.
-- start: needs name and task. By default the branch inherits the whole conversation, so the task can be short. fresh: true starts it with no conversation (a subagent): the task must then be a complete brief. tools restricts what it can call (e.g. ["read", "ffgrep", "fffind"] for read-only research). Optional model ("provider/id:thinking"; default: this session's model; only use a 200K-context model like claude-haiku-4-5 for a fresh branch or when this conversation is well under that). write: true gives it its own jj workspace (a Rust one starts warm, with a build running in the background); leave it off for read-only work. remote: true lets it push/force-push its branches and write MRs (the default for a fresh branch; pass remote: false to block it); subagents: true lets it start its own branches — set it only when the user asked for that.
-- peek: the branch's progress so far. steer: send it a message; it lands after its current tool call finishes (a running command isn't interrupted). list: all branches of this session, and the other live pi sessions.
-- send: message any other live pi session (name: its session name or id, from list). It acknowledges on delivery, tells its owner if it's a branch, and its answer arrives here as a message. Only when the user asks you to message another session.
-- close: once you've integrated its work, or dropped it: wipes its terminal buffer and, for a write branch, stops its warm-up build, forgets its jj workspace (its commits stay) and deletes the folder. Refused while it's running.
-Reports arrive as messages on their own. After start, return control or keep working: never sleep or poll waiting for a report.`,
-		promptSnippet: "Fork the conversation into a background pi session that reports back",
+		description: `Command goblins: background pi sessions (each in a Neovim terminal buffer) that work on a task and report back here. This session is their Orc. A goblin is a fork of this conversation, a fresh session, or an existing session resumed as is.
+- start: needs name and task. By default the goblin inherits the whole conversation, so the task can be short. fresh: true starts it with no conversation (a subagent): the task must then be a complete brief. tools restricts what it can call (e.g. ["read", "ffgrep", "fffind"] for read-only research). Optional model ("provider/id:thinking"; default: this session's model; only use a 200K-context model like claude-haiku-4-5 for a fresh goblin or when this conversation is well under that). write: true gives it its own jj workspace (a Rust one starts warm, with a build running in the background); leave it off for read-only work. remote: true lets it push/force-push its branches and write MRs (the default for a fresh branch; pass remote: false to block it); subagents: true lets it start its own branches — set it only when the user asked for that.
+- resume: needs session (an existing session's id or file); cwd, if given, must be the folder the session recorded, where it always runs. Reopens that same session (same id and history; nothing is copied, forked or renamed) as a goblin of this session, e.g. one whose process died or whose Orc is gone; reports it hadn't delivered come here. Refused while it's still running. It keeps its permissions unless remote/subagents are given (a session that never was a goblin may push but not start goblins), and its own model unless model is given. Give it work with steer.
+- peek: the goblin's progress so far. steer: send it a message; it lands after its current tool call finishes (a running command isn't interrupted). list: all goblins of this session, and the other live pi sessions.
+- send: message any other live pi session (name: its session name or id, from list). It acknowledges on delivery, tells its Orc if it's a goblin, and its answer arrives here as a message. Only when the user asks you to message another session.
+- close: once you've integrated its work, or dropped it: wipes its terminal buffer and, for a write goblin, stops its warm-up build, forgets its jj workspace (its commits stay) and deletes the folder. A resumed goblin's folder stays. Refused while it's running.
+Reports arrive as messages on their own. After start or resume, return control or keep working: never sleep or poll waiting for a report.`,
+		promptSnippet: "Command goblins: background pi sessions, forked, fresh or resumed, that report back",
 		promptGuidelines: [
 			"Use the branch tool only when the user asks for background or delegated work, directly or through their instructions; a task being big isn't a reason on its own.",
-			"One writer per working copy: branches that edit files need write: true.",
-			"Close a branch with branch close once its report is handled and any commits it made are integrated.",
+			"One writer per working copy: goblins that edit files need write: true.",
+			"To give more work to a goblin whose session has ended, resume it; never start a replacement for it.",
+			"Close a goblin with branch close once its report is handled and any commits it made are integrated.",
 			"Use branch send only when the user asks you to message another session; never on your own initiative.",
 		],
 		parameters: Type.Object({
-			action: StringEnum(["start", "peek", "steer", "list", "close", "send"] as const),
-			name: Type.Optional(Type.String({ description: "Branch name, e.g. scout-auth; send: the target session's name or id" })),
+			action: StringEnum(["start", "resume", "peek", "steer", "list", "close", "send"] as const),
+			name: Type.Optional(Type.String({ description: "Goblin name, e.g. scout-auth (resume: default its earlier name); send: the target session's name or id" })),
 			task: Type.Optional(Type.String({ description: "start: what the branch should do" })),
 			message: Type.Optional(Type.String({ description: "steer, send: the message" })),
-			model: Type.Optional(Type.String({ description: "start: provider/id[:thinking]" })),
+			session: Type.Optional(Type.String({ description: "resume: the session's id or file" })),
+			cwd: Type.Optional(Type.String({ description: "resume: the folder it should run in; must be the one the session recorded" })),
+			model: Type.Optional(Type.String({ description: "start, resume: provider/id[:thinking]" })),
 			write: Type.Optional(Type.Boolean({ description: "start: give it its own jj workspace to edit in" })),
-			remote: Type.Optional(Type.Boolean({ description: "start: allow pushes/force-pushes and GitLab/GitHub MR writes (default: true when fresh, else false)" })),
-			subagents: Type.Optional(Type.Boolean({ description: "start: allow it to start its own branches and subagents" })),
+			remote: Type.Optional(Type.Boolean({ description: "start, resume: allow pushes/force-pushes and GitLab/GitHub MR writes (default: true when fresh, else false; resume: what it had, else true)" })),
+			subagents: Type.Optional(Type.Boolean({ description: "start, resume: allow it to start its own branches and subagents" })),
 			fresh: Type.Optional(Type.Boolean({ description: "start: begin with no conversation instead of a fork of this one" })),
 			tools: Type.Optional(Type.Array(Type.String(), { description: "start: the only tools it may call" })),
 		}),
@@ -228,6 +271,9 @@ Reports arrive as messages on their own. After start, return control or keep wor
 				case "start":
 					text = await start(ctx, params);
 					break;
+				case "resume":
+					text = await resume(ctx, params);
+					break;
 				case "peek":
 					text = peek(branchNamed(ctx, params.name));
 					break;
@@ -235,7 +281,7 @@ Reports arrive as messages on their own. After start, return control or keep wor
 					if (!params.message?.trim()) throw new Error("steer needs a message");
 					const meta = branchNamed(ctx, params.name);
 					post(meta.id, "to-worker", { id: newId(), text: params.message });
-					text = `Queued for "${meta.name}". peek shows when it's delivered.`;
+					text = `Queued for goblin "${meta.name}". peek shows when it's delivered.`;
 					break;
 				}
 				case "list":
@@ -261,12 +307,12 @@ Reports arrive as messages on their own. After start, return control or keep wor
 	command("bg", "Move the running turn to the background and continue in a fork of this conversation", (args, ctx) =>
 		background(ctx, args),
 	);
-	command("fg", "Show a branch's terminal in this window (:b# to come back)", async (args, ctx) => {
+	command("fg", "Show a goblin's terminal in this window (:b# to come back)", async (args, ctx) => {
 		const meta = branchNamed(ctx, args || undefined);
 		if (meta.buf === undefined) throw new Error(`"${meta.name}" has no terminal buffer`);
 		await showBuffer(meta.buf);
 	});
-	command("branches", "List this session's branches", async (_args, ctx) => ctx.ui.notify(listing(ctx), "info"));
+	command("branches", "List this session's goblins", async (_args, ctx) => ctx.ui.notify(listing(ctx), "info"));
 }
 
 function stateOf(meta: Meta): string {

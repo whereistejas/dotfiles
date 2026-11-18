@@ -57,7 +57,7 @@ export class Receiver {
 		this.delivered.add(reportId);
 		const message = {
 			customType: REPORT_TYPE,
-			content: notice ? `Branch **${meta.name}** ${body}` : `Branch **${meta.name}** reported:\n\n${body}\n\nFull transcript: ${meta.workerFile}`,
+			content: notice ? `Goblin **${meta.name}** ${body}` : `Goblin **${meta.name}** reported:\n\n${body}\n\nFull transcript: ${meta.workerFile}`,
 			display: true,
 			details: { branchId: meta.id, reportId },
 		};

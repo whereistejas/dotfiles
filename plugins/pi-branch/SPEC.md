@@ -33,6 +33,10 @@ starts, so every delegated session is a TUI the user can join.
 - **Worker**: the session doing the work, which reports when it settles.
 - **Receiver**: the session that gets the report.
 - **Branch**: one worker/receiver pair, with a short `name` (e.g. `scout-auth`).
+- **Orc** and **goblin**: what the tool and its messages call a receiver and its
+  workers. One Orc commands many goblins, and a goblin stays the same session for
+  its whole life: when its process dies, the Orc resumes it instead of starting a
+  replacement.
 
 ## Two flows, one mechanism
 
@@ -139,6 +143,37 @@ starts, so every delegated session is a TUI the user can join.
   idle/cancelled/exited), buffer, model, cwd.
 - `/fg <name>`: show that branch's buffer in the current window. The user can
   type into it directly (native pi steering). `:b#` goes back.
+
+## Resuming a session
+
+`branch({ action: "resume", session, cwd?, name?, model?, remote?, subagents? })`
+reopens a saved session as a goblin of the calling session. The common case is a
+goblin whose process died, started by an Orc that's gone too.
+
+- `session` is a file path or a full session id. pi's own `--session <id>`
+  doesn't search branch sessions, which live in their parent's `forks/` (often as
+  `fresh-*.jsonl`), so the extension matches the id against the header of every
+  session file under `~/.pi/agent/sessions`, and passes pi the file.
+- The session runs in the cwd its header records: `pi --session <file>` always
+  does. A `cwd` argument is only checked against it. A missing folder fails
+  before anything opens, since pi would stop on a prompt in the hidden terminal.
+- Refused while the session is live (registered in the mailbox with a running
+  pid): two pi processes on one session file would interleave their entries.
+- The file is opened as is, with `pi --session <file>` in a hidden terminal like
+  `start`'s: same id, same history, nothing copied, forked or renamed, and no
+  brief. The caller gives it work with `steer`.
+- It becomes a branch with a new id whose receiver is the caller. Earlier branch
+  records of the same session file are deleted, so its worker attaches to the new
+  one and an old receiver still running stops polling it; reports they hadn't
+  delivered move to the new branch and reach the caller.
+- It keeps the earlier record's `remote` and `subagents` unless the call sets
+  them. A session that never was a branch defaults to `remote: true`,
+  `subagents: false`. Without `model`, pi resumes the session's own model.
+- The name defaults to the earlier record's, made unique among the caller's
+  branches.
+- Its status starts as `idle`, so `close` works before it's been given work.
+- `close` wipes its terminal like any branch's but never removes its folder:
+  resuming didn't create it, even when an earlier record had.
 
 ## Messaging other sessions
 
