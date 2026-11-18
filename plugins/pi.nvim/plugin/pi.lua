@@ -9,14 +9,8 @@ vim.api.nvim_create_autocmd("SessionLoadPost", {
 
 vim.api.nvim_create_autocmd("TermOpen", {
 	group = vim.api.nvim_create_augroup("pi.definition", { clear = true }),
-	desc = "gd in pi terminals jumps to the LSP symbol under the cursor",
-	callback = function(ev)
-		if not require("pi").cwd(ev.buf) then return end
-		vim.keymap.set("n", "gd", function() require("pi.definition").jump() end, {
-			buffer = ev.buf,
-			desc = "Go to the definition of the symbol under the cursor",
-		})
-	end,
+	desc = "Attach code navigation mappings to pi terminals",
+	callback = function(ev) require("pi.navigation").attach(ev.buf) end,
 })
 
 vim.api.nvim_create_user_command("Pi", function(opts)

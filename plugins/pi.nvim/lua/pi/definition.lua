@@ -88,27 +88,9 @@ local function search(cwd, query, done)
 	end
 end
 
-local function is_code(win)
-	return vim.api.nvim_win_get_config(win).relative == ""
-		and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
-end
-
--- The previous window if it shows code, else the first in the tab that does,
--- else a new split beside the terminal.
-local function code_window()
-	local previous = vim.fn.win_getid(vim.fn.winnr("#"))
-	if previous ~= 0 and is_code(previous) then return previous end
-
-	for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-		if is_code(win) then return win end
-	end
-	vim.cmd("leftabove vsplit")
-	return vim.api.nvim_get_current_win()
-end
-
 ---@param target pi.Symbol
 local function show(target)
-	vim.api.nvim_set_current_win(code_window())
+	vim.api.nvim_set_current_win(require("pi.navigation").code_window())
 	vim.lsp.util.show_document(target.symbol.location, target.client.offset_encoding, { focus = true })
 end
 
@@ -122,21 +104,45 @@ local function label(target, cwd)
 	return ("%s  %s%s"):format(name, path, range and ":" .. (range.start.line + 1) or "")
 end
 
---- Jump from a pi terminal to the definition of the symbol under the cursor,
---- found through `workspace/symbol` on the LSP clients for pi's directory. It
---- opens in a code window so the terminal stays in view.
+local function unique(symbols)
+	local seen = {}
+	return vim.tbl_filter(function(target)
+		local key = vim.inspect(target.symbol.location)
+		if seen[key] then return false end
+		seen[key] = true
+		return true
+	end, symbols)
+end
+
+local function find(cwds, name, qualifier, done)
+	local cwd = table.remove(cwds, 1)
+	search(cwd, name, function(symbols)
+		local targets = unique(pick(symbols, name, qualifier))
+		if #targets == 0 and #cwds > 0 then
+			find(cwds, name, qualifier, done)
+		else
+			done(targets, cwd)
+		end
+	end)
+end
+
+--- Jump to a symbol in the editor's workspace, falling back to pi's workspace.
 function M.jump()
-	local cwd = require("pi").cwd()
+	local launch = require("pi").cwd()
+	if launch then launch = vim.fs.normalize(launch) end
 	local cursor = vim.api.nvim_win_get_cursor(0)
 	local name, qualifier = word_at(vim.api.nvim_get_current_line(), cursor[2])
-	if not cwd or not name then return end
+	if not launch or not name then return end
+
+	local cwd = vim.fs.normalize(vim.fn.getcwd())
+	local cwds = { cwd }
+	if cwd ~= vim.fs.normalize(launch) then table.insert(cwds, launch) end
 
 	local terminal = vim.api.nvim_get_current_win()
-	search(cwd, name, function(symbols)
+	find(cwds, name, qualifier, function(targets, found_cwd)
 		vim.schedule(function()
 			if vim.api.nvim_get_current_win() ~= terminal then return end
 
-			local targets = pick(symbols, name, qualifier)
 			if #targets == 0 then
 				vim.notify("pi: no definition of " .. name, vim.log.levels.WARN)
 			elseif #targets == 1 then
@@ -144,7 +150,7 @@ function M.jump()
 			else
 				vim.ui.select(targets, {
 					prompt = "Definition of " .. name,
-					format_item = function(target) return label(target, cwd) end,
+					format_item = function(target) return label(target, found_cwd) end,
 				}, function(target)
 					if target then show(target) end
 				end)
