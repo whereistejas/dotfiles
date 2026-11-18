@@ -502,7 +502,7 @@ local function term_label(buf)
 	local label = { dir = cwd and vim.fs.basename(cwd) }
 	if type(session) == "table" or require("pi").cwd(buf) then
 		session = type(session) == "table" and session or {}
-		label.text = require("servery.pi").label({ title = title, name = session.name, file = session.file }, cwd)
+		label.text = require("servery.pi").label({ title = title, name = session.name, file = session.file, branch = vim.b[buf].pi_branch }, cwd)
 		label.status = pi_status[alive and session.status or "exited"] or pi_status.unknown
 	else
 		label.text = title or cmd or "terminal"
@@ -544,17 +544,31 @@ local function buffer_format(item, picker)
 	return ret
 end
 
--- Appends pi terminals to items as a tree under parent. A branch's session
--- file lives in <parent session>/forks/, so it nests under the pi whose
--- session spawned it when that pi is in the list too.
+-- Appends pi terminals to items as a tree under parent. A goblin nests under
+-- the pi of its Orc (b:pi_orc), else a branch under the pi whose session
+-- spawned it (its file lives in <parent session>/forks/), when that pi is in
+-- the list too. Adopted and resumed goblins keep files under their old Orc's.
 local function add_pi_tree(items, pis, parent, make)
-	local by_file, children, roots = {}, {}, {}
+	local by_file, ups, children, roots = {}, {}, {}, {}
 	for _, p in ipairs(pis) do
 		if p.file then by_file[p.file] = p end
 	end
 	for _, p in ipairs(pis) do
 		local dir = p.file and p.file:match("^(.+)/forks/[^/]+%.jsonl$")
-		local up = dir and by_file[dir .. ".jsonl"]
+		ups[p] = (p.orc and by_file[p.orc]) or (dir and by_file[dir .. ".jsonl"])
+	end
+	-- Orcs adopting each other's goblins can form a cycle, which has no root
+	local function cyclic(p)
+		local up = ups[p]
+		for _ = 1, #pis do
+			if up == nil then return false end
+			if up == p then return true end
+			up = ups[up]
+		end
+		return true
+	end
+	for _, p in ipairs(pis) do
+		local up = not cyclic(p) and ups[p]
 		if up then
 			children[up] = children[up] or {}
 			table.insert(children[up], p)
@@ -614,7 +628,7 @@ local function servery_pick()
 
 						add_pi_tree(items, sv.server.pi, item, function(p)
 							local label = pi.label(p, sv.cwd)
-							return { text = p.branch and (label .. " " .. p.branch) or label, label = label, pi = p, sv = sv }
+							return { text = label, label = label, pi = p, sv = sv }
 						end)
 					end
 				end
@@ -641,7 +655,6 @@ local function servery_pick()
 				ret[#ret + 1] = { status.icon, status.hl }
 				ret[#ret + 1] = { "  " }
 				ret[#ret + 1] = { item.label }
-				if item.pi.branch then ret[#ret + 1] = { " [" .. item.pi.branch .. "]", "ServeryTitle" } end
 				if item.pi.win == nil then ret[#ret + 1] = { "  hidden", "SnacksPickerDimmed" } end
 				return ret
 			end
@@ -712,7 +725,7 @@ local function servery_closed_pick()
 
 				add_pi_tree(items, s.pi, item, function(p)
 					local label = pi.label(p, s.cwd)
-					return { text = p.branch and (label .. " " .. p.branch) or label, label = label, branch = p.branch, saved = s }
+					return { text = label, label = label, saved = s }
 				end)
 			end
 			return items
@@ -721,7 +734,6 @@ local function servery_closed_pick()
 			if item.parent then
 				local ret = Snacks.picker.format.tree(item, picker)
 				ret[#ret + 1] = { item.label }
-				if item.branch then ret[#ret + 1] = { " [" .. item.branch .. "]", "ServeryTitle" } end
 				return ret
 			end
 			return {
