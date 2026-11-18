@@ -13,19 +13,26 @@ h.test("pi label falls back to the session name, then the file, then 'pi'", func
 	h.eq("pi", pi.label({}))
 end)
 
+h.test("pi label leads with a goblin's name, unless that is all it has to say", function()
+	h.eq("goblin-75 — fix tests", pi.label({ title = "⠋ π — fix tests — repo", branch = "goblin-75" }, "/x/repo"))
+	h.eq("goblin-75", pi.label({ title = "π — repo", name = "goblin-75", branch = "goblin-75" }, "/x/repo"))
+	h.eq("goblin-75", pi.label({ branch = "goblin-75" }))
+end)
+
 h.test("a session lists its pi terminals", function()
 	local other = h.spawn(h.dir("other"))
 	h.remote(other, [[
 		vim.cmd("terminal")
 		vim.b.pi_session = { status = "idle", file = "/s/one.jsonl", name = "one" }
 		vim.b.pi_branch = "main"
+		vim.b.pi_orc = "/s/orc.jsonl"
 	]])
 
 	local session = servery.list_sessions("active")[1]
 
 	h.eq(1, #session.server.pi)
 	local p = session.server.pi[1]
-	h.eq({ "idle", "/s/one.jsonl", "one", "main" }, { p.status, p.file, p.name, p.branch })
+	h.eq({ "idle", "/s/one.jsonl", "one", "main", "/s/orc.jsonl" }, { p.status, p.file, p.name, p.branch, p.orc })
 end)
 
 local pis_of = function(socket)

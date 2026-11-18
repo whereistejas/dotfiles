@@ -7,7 +7,7 @@ local M = {}
 ---@field name string
 ---@field cwd string
 ---@field saved_at integer
----@field pi { file: string, name: string?, title: string?, branch: string? }[]
+---@field pi { file: string, name: string?, title: string?, branch: string?, orc: string? }[]
 ---@field vim_file string
 
 -- Runs in the server being saved. Only uses builtin APIs, since the server may
@@ -65,7 +65,7 @@ local save_named = function(socket, name)
 		local pis = {}
 		for _, pi in ipairs(info.pi) do
 			if pi.file and pi.status ~= "exited" then
-				table.insert(pis, { file = pi.file, name = pi.name, title = pi.title, branch = pi.branch })
+				table.insert(pis, { file = pi.file, name = pi.name, title = pi.title, branch = pi.branch, orc = pi.orc })
 			end
 		end
 

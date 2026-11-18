@@ -10,6 +10,7 @@ local M = {}
 ---@field name string?
 ---@field title string?
 ---@field branch string?
+---@field orc string?
 ---@field tab integer?
 ---@field win integer?
 
@@ -99,6 +100,7 @@ M.remote_code = [[
 					name = str(session.name),
 					title = title,
 					branch = str(vim.b[buf].pi_branch),
+					orc = str(vim.b[buf].pi_orc),
 					tab = shown[buf] and shown[buf].tab,
 					win = shown[buf] and shown[buf].win,
 				})
@@ -150,23 +152,23 @@ local spinner = "^\xE2[\xA0-\xA3][\x80-\xBF]%s+"
 
 local separators = { "-", "–", "—", "|", ":" }
 
----A short description of a pi terminal: its title without the spinner, the
----"π — " prefix, or a trailing " — <dir>", else the pi session name or file.
+-- The title without the spinner, the "π — " prefix or a trailing " — <dir>",
+-- else the pi session name or file
 ---@param pi servery.Pi
 ---@param cwd? string
----@return string
-M.label = function(pi, cwd)
+---@return string?
+local describe = function(pi, cwd)
 	local title = pi.title
 	if title then
 		title = title:gsub(spinner, ""):gsub("^π", "")
-		for _, sep in ipairs(separators) do
-			title = title:gsub("^%s+" .. vim.pesc(sep) .. "%s+", "", 1)
-		end
 		if cwd then
 			local dir = vim.pesc(vim.fs.basename(cwd))
 			for _, sep in ipairs(separators) do
 				title = title:gsub("%s+" .. vim.pesc(sep) .. "%s+" .. dir .. "$", "")
 			end
+		end
+		for _, sep in ipairs(separators) do
+			title = title:gsub("^%s+" .. vim.pesc(sep) .. "%s+", "", 1)
 		end
 		title = vim.trim(title)
 		if title ~= "" and title ~= "π" then
@@ -181,8 +183,20 @@ M.label = function(pi, cwd)
 	if pi.file then
 		return (vim.fs.basename(pi.file):gsub("%.jsonl$", ""))
 	end
+end
 
-	return "pi"
+---A short description of a pi terminal: its title without the spinner, the
+---"π — " prefix, or a trailing " — <dir>", else the pi session name or file.
+---A goblin's leads with its name.
+---@param pi servery.Pi
+---@param cwd? string
+---@return string
+M.label = function(pi, cwd)
+	local text = describe(pi, cwd)
+	if not pi.branch or text == pi.branch then
+		return text or "pi"
+	end
+	return text and (pi.branch .. " — " .. text) or pi.branch
 end
 
 ---Make the pi terminal the current buffer of the session's nvim, in the

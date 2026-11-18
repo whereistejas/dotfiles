@@ -111,7 +111,7 @@ end
 ---Open a terminal that looks like the pi extension's: named
 ---`term://<cwd>//<pid>:pi --session <file>`, with `b:pi_session` set
 ---@param socket string
----@param opts { file: string?, session: table?, branch: string?, cmd: string?, tab: boolean? }
+---@param opts { file: string?, session: table?, branch: string?, orc: string?, cmd: string?, tab: boolean? }
 ---@return integer buf
 M.open_pi = function(socket, opts)
 	return M.remote(
@@ -127,6 +127,7 @@ M.open_pi = function(socket, opts)
 			vim.cmd("keepalt file " .. vim.fn.fnameescape(name))
 			vim.b.pi_session = opts.session
 			vim.b.pi_branch = opts.branch
+			vim.b.pi_orc = opts.orc
 			return vim.api.nvim_get_current_buf()
 		]],
 		{ opts }

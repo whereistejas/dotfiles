@@ -78,14 +78,14 @@ end
 
 h.test("a save records the pi sessions it will resume, skipping exited and unresumable ones", function()
 	local other = h.spawn(h.dir("other"))
-	h.open_pi(other, { file = "/s/one.jsonl", session = { status = "idle", name = "one" }, branch = "main" })
+	h.open_pi(other, { file = "/s/one.jsonl", session = { status = "idle", name = "one" }, branch = "main", orc = "/s/orc.jsonl" })
 	h.open_pi(other, { session = { status = "idle" } })
 	h.open_pi(other, { cmd = "true", file = "/s/gone.jsonl", session = { status = "idle" } })
 	vim.wait(500)
 
 	saved.save({ name = "work", socket = other })
 
-	h.eq({ { file = "/s/one.jsonl", name = "one", branch = "main" } }, read_json("work").pi)
+	h.eq({ { file = "/s/one.jsonl", name = "one", branch = "main", orc = "/s/orc.jsonl" } }, read_json("work").pi)
 end)
 
 h.test("restoring a save brings back its tabs and resumes each pi with its session file", function()
