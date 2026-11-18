@@ -1,8 +1,9 @@
 # pi-mention
 
 Adds `@` autocomplete for jj bookmarks and commits, merged with pi's file
-completion, and `@@` autocomplete for LSP symbols from the Neovim session pi
-runs in.
+completion, `@@` autocomplete for LSP symbols from the Neovim session pi
+runs in, and the session's pi-branch goblins (`@gg:`, and first under `@`).
+`goblins.ts` reads them from pi-branch's store, `~/.pi/agent/branches`.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`.
 
@@ -15,6 +16,7 @@ pi loads `index.ts` through `jiti`, so there is no build step. After an edit, ru
 Run `node --test`. `index.test.ts` uses a Node module hook to stub `pi-tui`
 and exercises bounded subprocess output and truncation through autocomplete.
 `lsp.test.ts` covers the `@@` logic in `lsp.ts`, which imports nothing from pi.
+The goblin test points `HOME` at a temporary directory.
 
 ## Neovim side
 

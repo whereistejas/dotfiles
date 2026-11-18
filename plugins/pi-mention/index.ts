@@ -17,6 +17,9 @@
  *
  *   @[<path>/]bb:<query>  bookmarks only (of the repo at `<path>`, else the cwd repo).
  *   @[<path>/]ff:<query>  files only, as if `@[<path>/]<query>` had been typed.
+ *   @gg:<query>           goblins only: the pi-branch sessions that report to this one, with
+ *                         the MR a `goblin-<mr>-<mr-desc>` name points at and their state.
+ *                         Selecting one inserts its name. `@<query>` lists them first too.
  *
  *   @@<query>             workspace symbols from the LSP clients of the Neovim session in
  *                         $NVIM whose workspace overlaps the cwd. Selecting one inserts
@@ -53,6 +56,7 @@ import {
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 
+import { type Goblin, goblinsOf } from "./goblins.ts";
 import { type NvimCall, type SymbolLookup, createSymbolCache, extractSymbolQuery, querySymbols, symbolRow } from "./lsp.ts";
 
 type Bookmark = {
@@ -115,8 +119,8 @@ type JjToken = {
 	pathText?: string;
 	/** Text to filter bookmarks/commits with. */
 	query: string;
-	/** Set by a `bb:`/`ff:` marker; `scope` is the raw text before the marker. */
-	filter?: { kind: "bookmarks" | "files"; scope: string };
+	/** Set by a `bb:`/`ff:`/`gg:` marker; `scope` is the raw text before the marker. */
+	filter?: { kind: "bookmarks" | "files" | "goblins"; scope: string };
 };
 
 // Matches `@<token>` at the cursor, anchored on a whitespace/start boundary
@@ -127,6 +131,10 @@ function extractJjToken(textBeforeCursor: string): JjToken | undefined {
 	const raw = match?.[1];
 	if (raw === undefined) {
 		return undefined;
+	}
+
+	if (raw.startsWith("gg:")) {
+		return { raw, query: raw.slice(3), filter: { kind: "goblins", scope: "" } };
 	}
 
 	const filtered = raw.match(/^([^:]*\/)?(bb|ff):([^:]*)$/);
@@ -224,6 +232,25 @@ function filterBookmarks(
 	}
 
 	return matched.map((b) => bookmarkToRow(b, pathText));
+}
+
+function goblinToRow(goblin: Goblin): Row {
+	return {
+		tag: goblin.name,
+		detail: `goblin${goblin.mr === undefined ? "" : ` !${goblin.mr}`} · ${goblin.state} · ${goblin.cwd}`,
+	};
+}
+
+/** This session's goblins whose name starts with `query`, else that fuzzily match its name or MR. */
+function goblinRows(sessionFile: string | undefined, query: string): Row[] {
+	if (!sessionFile) {
+		return [];
+	}
+	const goblins = goblinsOf(sessionFile, join(homedir(), ".pi", "agent", "branches"));
+	const q = query.trim();
+	const prefixed = goblins.filter((g) => g.name.startsWith(q.toLowerCase()));
+	const matched = prefixed.length > 0 ? prefixed : fuzzyFilter(goblins, q, (g) => `${g.name} ${g.mr ?? ""}`);
+	return matched.map(goblinToRow);
 }
 
 function filterCommits(commits: Commit[], query: string, pathText: string | undefined): Row[] {
@@ -466,6 +493,7 @@ function loadingRow(token: JjToken, root: string): Row {
 function createCommitProvider(
 	current: AutocompleteProvider,
 	cwd: string,
+	sessionFile: string | undefined,
 	resolveRoot: (dir: string) => Promise<string | undefined>,
 	repos: ReturnType<typeof createRepoStore>,
 ): AutocompleteProvider {
@@ -493,6 +521,10 @@ function createCommitProvider(
 				rewritten[cursorLine] = currentLine.slice(0, start) + stripped + currentLine.slice(cursorCol);
 				const files = await current.getSuggestions(rewritten, cursorLine, start + stripped.length, options);
 				return finish(files?.items ?? []);
+			}
+
+			if (token.filter?.kind === "goblins") {
+				return finish(rowsToItems(goblinRows(sessionFile, token.query)));
 			}
 
 			// `@[<path>/]bb:<query>` — bookmarks only, of `<path>`'s repo or the cwd repo.
@@ -565,7 +597,7 @@ function createCommitProvider(
 				return fileSuggestions;
 			}
 			return finish([
-				...rowsToItems([...repoHint, ...bookmarkRows, ...commitRows]),
+				...rowsToItems([...goblinRows(sessionFile, token.query), ...repoHint, ...bookmarkRows, ...commitRows]),
 				...(fileSuggestions?.items ?? []),
 			]);
 		},
@@ -677,7 +709,7 @@ export default function (pi: ExtensionAPI): void {
 		}
 
 		ctx.ui.addAutocompleteProvider((current) =>
-			createCommitProvider(current, ctx.cwd, resolveRoot, repos),
+			createCommitProvider(current, ctx.cwd, ctx.sessionManager.getSessionFile(), resolveRoot, repos),
 		);
 	});
 }
