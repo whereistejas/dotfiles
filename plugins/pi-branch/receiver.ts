@@ -1,21 +1,22 @@
 import fs from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { REPORT_TYPE } from "./fork.ts";
-import { type Exit, exitFile, inbox, listMetas, type Meta, readJson, type Status, statusFile } from "./store.ts";
+import { type Exit, exitFile, inbox, listMetas, loadMeta, type Meta, readJson, type Status, statusFile } from "./store.ts";
 
 const PREVIEW_BYTES = 4096;
 
 /** The session a branch reports to: posts each report once, waking the agent if it's idle. */
 export class Receiver {
-	private readonly branches: Meta[];
+	private branches: Meta[];
 	private readonly delivered = new Set<string>();
+	private readonly file: string | undefined;
 
 	constructor(
 		private readonly pi: ExtensionAPI,
 		ctx: ExtensionContext,
 	) {
-		const file = ctx.sessionManager.getSessionFile();
-		this.branches = file ? listMetas().filter((m) => m.receiverFile === file) : [];
+		this.file = ctx.sessionManager.getSessionFile();
+		this.branches = this.file ? listMetas().filter((m) => m.receiverFile === this.file) : [];
 		for (const entry of ctx.sessionManager.getBranch()) {
 			if (entry.type !== "custom_message" || entry.customType !== REPORT_TYPE) continue;
 			const reportId = (entry.details as { reportId?: string } | undefined)?.reportId;
@@ -37,6 +38,8 @@ export class Receiver {
 	}
 
 	poll(ctx: ExtensionContext) {
+		// Another session may have adopted a branch since.
+		this.branches = this.branches.filter((m) => loadMeta(m.id)?.receiverFile === this.file);
 		for (const meta of this.branches) {
 			for (const { file, message } of inbox(meta.id, "to-receiver")) {
 				if (message.notice) this.deliver(ctx, meta, message.id, message.text, true);

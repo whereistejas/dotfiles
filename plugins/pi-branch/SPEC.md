@@ -36,7 +36,11 @@ starts, so every delegated session is a TUI the user can join.
 - **Orc** and **goblin**: what the tool and its messages call a receiver and its
   workers. One Orc commands many goblins, and a goblin stays the same session for
   its whole life: when its process dies, the Orc resumes it instead of starting a
-  replacement.
+  replacement, and when its Orc goes, a new Orc adopts it.
+- **Goblin names**: a goblin that owns a merge request is named
+  `goblin-<mr>-<mr-desc>`, e.g. `goblin-75-loan-variants`; for a stack of MRs,
+  `<mr>` is the lowest one. `resume` and `adopt` require a name and give it to the
+  pi session as its display name too. The tool description states the convention.
 
 ## Two flows, one mechanism
 
@@ -146,7 +150,7 @@ starts, so every delegated session is a TUI the user can join.
 
 ## Resuming a session
 
-`branch({ action: "resume", session, cwd?, name?, model?, remote?, subagents? })`
+`branch({ action: "resume", session, name, cwd?, model?, remote?, subagents? })`
 reopens a saved session as a goblin of the calling session. The common case is a
 goblin whose process died, started by an Orc that's gone too.
 
@@ -159,9 +163,10 @@ goblin whose process died, started by an Orc that's gone too.
   before anything opens, since pi would stop on a prompt in the hidden terminal.
 - Refused while the session is live (registered in the mailbox with a running
   pid): two pi processes on one session file would interleave their entries.
-- The file is opened as is, with `pi --session <file>` in a hidden terminal like
-  `start`'s: same id, same history, nothing copied, forked or renamed, and no
-  brief. The caller gives it work with `steer`.
+  The error points to `adopt`.
+- The file is opened as is, with `pi --session <file> --name <name>` in a hidden
+  terminal like `start`'s: same id, same history, nothing copied or forked, and
+  no brief. The caller gives it work with `steer`.
 - It becomes a branch with a new id whose receiver is the caller. Earlier branch
   records of the same session file are deleted, so its worker attaches to the new
   one and an old receiver still running stops polling it; reports they hadn't
@@ -169,11 +174,42 @@ goblin whose process died, started by an Orc that's gone too.
 - It keeps the earlier record's `remote` and `subagents` unless the call sets
   them. A session that never was a branch defaults to `remote: true`,
   `subagents: false`. Without `model`, pi resumes the session's own model.
-- The name defaults to the earlier record's, made unique among the caller's
-  branches.
+- The name is made unique among the caller's branches; that's the session name
+  pi gets too.
 - Its status starts as `idle`, so `close` works before it's been given work.
 - `close` wipes its terminal like any branch's but never removes its folder:
   resuming didn't create it, even when an earlier record had.
+
+## Adopting a live session
+
+`branch({ action: "adopt", session, name, remote?, subagents? })` makes a running
+session a goblin of the caller without restarting it. The common case is a goblin
+whose Orc died or was replaced, still working or waiting in its terminal.
+
+- `session` is a live session's name or id (as `list` shows them), or its file.
+  Refused for the caller itself, for a session that isn't running (resume that),
+  and for the caller's own Orc.
+- The session file comes from the session's presence: pi writes the file only
+  once there's an answer, so it may not exist yet.
+- If the session already is a branch, its newest record stays: same id, workspace,
+  buffer and inboxes, with `receiverFile` set to the caller, the new `name`,
+  `adopted: true` and `remote`/`subagents` changed only when given. Its worker keeps
+  reporting to the same inbox, so this works even when the session runs an older
+  version of this extension. Older records of the session are deleted, their
+  undelivered reports moving to the kept one.
+- A session that never was a branch gets a new record with no workspace,
+  `remote: true`, `subagents: false` unless given, and status `idle`.
+- A receiver re-reads each branch's record on every poll and drops the ones whose
+  receiver is now another session, so a still-running old Orc stops taking their
+  reports.
+- The worker side is told through two files: `branches/<branch-id>/name.json`
+  holds the name to take, and `branches/sessions/<session-id>/adopt.json` names
+  the branch. The session's poll loop picks up `adopt.json` within a second,
+  attaches as that branch's worker (replacing the worker it had) and takes the
+  name with `pi.setSessionName`. A session on an older version does neither until
+  `/reload`, which attaches it at `session_start` and takes the name then.
+- Adopting one of the caller's own goblins only renames it.
+- `close` works as for any goblin; see below for its workspace.
 
 ## Messaging other sessions
 
@@ -226,7 +262,10 @@ is handled and the branch's commits are integrated (or dropped):
   carries the branch's `b:pi_branch`.
 - For a write branch, `agent-workspace remove`: stops the warm-up build, forgets
   the jj workspace (snapshotting any uncommitted edits into its commit, which
-  stays in the repo) and deletes the folder.
+  stays in the repo) and deletes the folder. Skipped, and said so, while another
+  branch record or another live session (the caller included) has its cwd inside
+  the workspace. Only a branch's own record carries a workspace: a resumed or
+  never-a-branch adopted goblin has none, so its folder always stays.
 - Deletes `~/.pi/agent/branches/<branch-id>/`. A terminal that exits after that
   writes no exit file.
 
@@ -299,7 +338,8 @@ session files, nvim buffer, cwd, workspace, status), `to-receiver/`,
 `to-worker/`. Session files stay where pi puts them.
 
 `~/.pi/agent/branches/sessions/<session-id>/`: `presence.json` while the session
-runs, and `inbox/` for messages from other sessions.
+runs, `inbox/` for messages from other sessions, and `adopt.json` while an
+adoption waits for the session to notice it.
 
 ## Scenarios
 

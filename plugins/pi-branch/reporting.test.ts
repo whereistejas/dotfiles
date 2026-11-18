@@ -57,3 +57,17 @@ test("simultaneous reports start one run and queue the rest during startup", () 
 	receiver.poll(ctx);
 	assert.deepEqual(calls.at(-1).options, { triggerTurn: true });
 });
+
+test("a receiver leaves the reports of a goblin another Orc adopted to that Orc", () => {
+	const m = meta("moved");
+	saveMeta(m);
+	const calls = [];
+	const ctx = { isIdle: () => true, sessionManager: { getSessionFile: () => "parent.jsonl", getBranch: () => [] } };
+	const receiver = new Receiver({ sendMessage(message) { calls.push(message); } }, ctx);
+
+	saveMeta({ ...m, receiverFile: "new-orc.jsonl" });
+	post(m.id, "to-receiver", { id: "for-new-orc", text: "Done" });
+	receiver.poll(ctx);
+	assert.deepEqual(calls, []);
+	assert.equal(inbox(m.id, "to-receiver").length, 1);
+});

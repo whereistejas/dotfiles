@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { Presence } from "./mailbox.ts";
 import { resolvePath } from "./policy.ts";
-import { branchDir, listMetas, type Meta, messagesIn, newId, postTo, removeBranch, saveMeta, statusFile, writeJson } from "./store.ts";
+import {
+	adoptFile, branchDir, listMetas, type Meta, messagesIn, newId, postTo, removeBranch, requestName, saveMeta, statusFile, writeJson,
+} from "./store.ts";
 
 /** A saved pi session: its file and what its header records. */
 export interface Session {
@@ -12,9 +15,12 @@ export interface Session {
 
 export interface AdoptOptions {
 	name: string;
-	model?: string;
 	remote?: boolean;
 	subagents?: boolean;
+}
+
+export interface ReopenOptions extends AdoptOptions {
+	model?: string;
 }
 
 /**
@@ -43,23 +49,59 @@ export function locateSession(target: string, sessionsRoot: string, cwd: string)
  * Makes `session` a branch reporting to `receiverFile`. Earlier branches of it stop existing, but reports they hadn't
  * delivered move to the new one. Their workspaces stay where they are: the new branch never removes its folder.
  */
-export function adopt(session: Session, receiverFile: string, options: AdoptOptions): Meta {
+export function reopen(session: Session, receiverFile: string, options: ReopenOptions): Meta {
 	const previous = branchesOf(session.file);
-	const last = previous.at(-1);
-	const meta: Meta = {
-		id: newId(), name: options.name, flow: "tool", cwd: session.cwd, workerFile: session.file, receiverFile, model: options.model,
-		remote: options.remote ?? last?.remote ?? true, subagents: options.subagents ?? last?.subagents ?? false, resumed: true,
-		createdAt: new Date().toISOString(),
-	};
+	const meta = { ...newBranch(session, receiverFile, options, previous.at(-1)), model: options.model, resumed: true };
 	saveMeta(meta);
 	writeJson(statusFile(meta.id), { state: "idle" });
-	for (const old of previous) {
+	absorb(meta, previous);
+	return meta;
+}
+
+/**
+ * Makes the live `session` a branch reporting to `receiverFile`. Its newest branch record, if it has one, stays (same id,
+ * workspace and permissions unless given) so its process keeps reporting there even on an older version of this
+ * extension; the others go, their undelivered reports moving to it. Its process takes the new name and record when it
+ * next polls, or attaches.
+ */
+export function adopt(session: Session, receiverFile: string, options: AdoptOptions): Meta {
+	const previous = branchesOf(session.file);
+	const kept = previous.at(-1);
+	const meta: Meta = kept
+		? { ...kept, name: options.name, receiverFile, remote: options.remote ?? kept.remote, subagents: options.subagents ?? kept.subagents, adopted: true }
+		: { ...newBranch(session, receiverFile, options), adopted: true };
+	saveMeta(meta);
+	if (!kept) writeJson(statusFile(meta.id), { state: "idle" });
+	absorb(meta, previous.filter((m) => m.id !== meta.id));
+	requestName(meta.id, options.name);
+	writeJson(adoptFile(session.id), { branchId: meta.id });
+	return meta;
+}
+
+/** Who else works in `meta`'s workspace: other branches, and live sessions other than its own worker's. */
+export function workspaceUsers(meta: Meta, live: Presence[]): string[] {
+	if (!meta.workspace) return [];
+	const inside = (dir: string) => !path.relative(meta.workspace as string, dir).startsWith("..");
+	return [
+		...listMetas().filter((m) => m.id !== meta.id && inside(m.workspace ?? m.cwd)).map((m) => `goblin ${m.name}`),
+		...live.filter((s) => !(s.file && samePath(s.file, meta.workerFile)) && inside(s.cwd)).map((s) => `session ${s.name}`),
+	];
+}
+
+const newBranch = (session: Session, receiverFile: string, options: AdoptOptions, last?: Meta): Meta => ({
+	id: newId(), name: options.name, flow: "tool", cwd: session.cwd, workerFile: session.file, receiverFile,
+	remote: options.remote ?? last?.remote ?? true, subagents: options.subagents ?? last?.subagents ?? false,
+	createdAt: new Date().toISOString(),
+});
+
+/** Deletes `others`, moving the reports they hadn't delivered to `meta`. */
+function absorb(meta: Meta, others: Meta[]): void {
+	for (const old of others) {
 		for (const { message } of messagesIn(path.join(branchDir(old.id), "to-receiver"))) {
 			postTo(path.join(branchDir(meta.id), "to-receiver"), message);
 		}
 		removeBranch(old.id);
 	}
-	return meta;
 }
 
 /** The branches `file` already works for, oldest first. */

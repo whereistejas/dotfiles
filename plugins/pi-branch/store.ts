@@ -21,6 +21,8 @@ export interface Meta {
 	fresh?: boolean;
 	/** An existing session reopened by `resume`. Its folder isn't the branch's to remove. */
 	resumed?: boolean;
+	/** A live session that `adopt` made report to a new receiver. */
+	adopted?: boolean;
 	/** nvim buffer of the worker's terminal. */
 	buf?: number;
 	createdAt: string;
@@ -50,6 +52,18 @@ export const sessionDir = (id: string) => path.join(ROOT, "sessions", id);
 const metaFile = (id: string) => path.join(branchDir(id), "meta.json");
 export const statusFile = (id: string) => path.join(branchDir(id), "status.json");
 export const exitFile = (id: string) => path.join(branchDir(id), "exit.json");
+/** Asks the live session `id` to work for the branch it names: `{ branchId }`. */
+export const adoptFile = (id: string) => path.join(sessionDir(id), "adopt.json");
+/** The session name a branch's worker should take when it next attaches. */
+const nameFile = (id: string) => path.join(branchDir(id), "name.json");
+
+export const requestName = (id: string, name: string) => writeJson(nameFile(id), { name });
+
+export function takeName(id: string): string | undefined {
+	const name = readJson<{ name: string }>(nameFile(id))?.name;
+	fs.rmSync(nameFile(id), { force: true });
+	return name;
+}
 
 export function readJson<T>(file: string): T | undefined {
 	try {
