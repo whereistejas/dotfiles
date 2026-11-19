@@ -22,8 +22,8 @@
  *                         Selecting one inserts `@<name>` without a trailing space.
  *                         `@<query>` lists them first too.
  *
- *   @@<query>             workspace symbols from the LSP clients of the Neovim session in
- *                         $NVIM whose workspace overlaps the cwd. Selecting one inserts
+ *   @@<query>             workspace symbols from the LSP clients whose workspace overlaps the
+ *                         cwd, in $NVIM and every other servery session. Selecting one inserts
  *                         `<path>:<line>:<col> (<Container.name>)`, the path relative to
  *                         the cwd. Results are cached per query for 30 seconds.
  *
@@ -58,7 +58,7 @@ import {
 } from "@earendil-works/pi-tui";
 
 import { type Goblin, goblinsOf } from "./goblins.ts";
-import { type NvimCall, type SymbolLookup, createSymbolCache, extractSymbolQuery, querySymbols, symbolRow } from "./lsp.ts";
+import { type NvimCall, type SymbolLookup, createSymbolCache, extractSymbolQuery, nvimServers, sessionSymbols, symbolRow } from "./lsp.ts";
 
 type Bookmark = {
 	name: string;
@@ -678,10 +678,14 @@ function registerSymbolMentions(pi: ExtensionAPI, ctx: ExtensionContext): void {
 		return;
 	}
 
-	const call = nvimCall(pi, server);
 	let requests = 0;
 	const lookup = createSymbolCache(
-		(query, signal) => querySymbols(call, { id: `${process.pid}-${++requests}`, cwd: ctx.cwd, query }, signal),
+		(query, signal) =>
+			sessionSymbols(
+				nvimServers(server).map((other) => nvimCall(pi, other)),
+				{ id: `${process.pid}-${++requests}`, cwd: ctx.cwd, query },
+				signal,
+			),
 		SYMBOL_CACHE_TTL_MS,
 	);
 	ctx.ui.addAutocompleteProvider((current) => createSymbolProvider(current, ctx.cwd, lookup));

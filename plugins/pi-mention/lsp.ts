@@ -1,4 +1,5 @@
-import { relative } from "node:path";
+import { readdirSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export type LspSymbol = {
@@ -16,7 +17,7 @@ export type SymbolRequest = {
 	query: string;
 };
 
-type SymbolReply = { done: boolean; symbols?: unknown };
+type SymbolReply = { done: boolean; clients?: number; symbols?: unknown };
 
 /** Calls a function of `nvim.lua` in the user's Neovim; undefined when that fails. */
 export type NvimCall = (fn: string, args: object, signal: AbortSignal) => Promise<SymbolReply | undefined>;
@@ -43,8 +44,30 @@ export function symbolRow(symbol: LspSymbol, cwd: string): { tag: string; detail
 	};
 }
 
+/** `$NVIM` and the other servery sessions, whose sockets servery keeps in the same folder. */
+export function nvimServers(server: string): string[] {
+	const dir = dirname(server);
+	let others: string[];
+	try {
+		others = readdirSync(dir)
+			.filter((file) => file.endsWith(".pipe"))
+			.map((file) => join(dir, file));
+	} catch {
+		others = [];
+	}
+	return [server, ...others.filter((other) => other !== server)];
+}
+
+/** The symbols of every session with a client for `request.cwd`; undefined when none has one. */
+export async function sessionSymbols(calls: NvimCall[], request: SymbolRequest, signal: AbortSignal): Promise<LspSymbol[] | undefined> {
+	const answers = await Promise.all(calls.map((call) => querySymbols(call, request, signal)));
+	const answered = answers.filter((symbols) => symbols !== undefined);
+	return answered.length > 0 ? unique(answered.flat()) : undefined;
+}
+
 // Neovim answers `--remote-expr` synchronously, so the LSP request is started by the
 // first call and collected by later ones instead of blocking the editor while it runs.
+// Undefined when Neovim fails or has no client for `request.cwd`.
 export async function querySymbols(call: NvimCall, request: SymbolRequest, signal: AbortSignal): Promise<LspSymbol[] | undefined> {
 	const deadline = Date.now() + QUERY_TIMEOUT_MS;
 	while (!signal.aborted && Date.now() < deadline) {
@@ -53,6 +76,9 @@ export async function querySymbols(call: NvimCall, request: SymbolRequest, signa
 			return undefined;
 		}
 		if (reply.done) {
+			if (!reply.clients) {
+				return undefined;
+			}
 			return Array.isArray(reply.symbols) ? unique(reply.symbols) : [];
 		}
 		await sleep(POLL_MS, undefined, { signal }).catch(() => undefined);

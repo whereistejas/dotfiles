@@ -52,7 +52,7 @@ test("@@<query> lists LSP symbols from Neovim and stays out of jj completion", a
 		async exec(command, args) {
 			if (command === "nvim") {
 				const symbols = [{ name: "bar", kind: "Method", container: "Foo", file: `${process.cwd()}/src/a.rs`, line: 3, col: 5 }];
-				return { code: 0, stdout: JSON.stringify({ done: true, symbols }), stderr: "", truncated: false };
+				return { code: 0, stdout: JSON.stringify({ done: true, clients: 1, symbols }), stderr: "", truncated: false };
 			}
 			return { code: 0, stdout: args[0] === "root" ? process.cwd() : "", stderr: "", truncated: false };
 		},

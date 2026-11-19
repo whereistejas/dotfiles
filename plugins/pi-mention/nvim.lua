@@ -38,8 +38,9 @@ local function symbol(item)
 end
 
 local function start(cwd, query)
-  local request = { started = vim.uv.now(), pending = 0, symbols = {} }
-  for _, client in ipairs(clients(cwd)) do
+  local matching = clients(cwd)
+  local request = { started = vim.uv.now(), clients = #matching, pending = 0, symbols = {} }
+  for _, client in ipairs(matching) do
     request.pending = request.pending + 1
     local sent = client:request("workspace/symbol", { query = query }, function(err, result)
       request.pending = request.pending - 1
@@ -56,6 +57,7 @@ end
 
 -- Starts `workspace/symbol` on the first call for `a.id` and reports `done` with the
 -- symbols once every client has answered, so pi polls without blocking the editor.
+-- `clients` tells a session without a client for the cwd from one that found nothing.
 function M.symbols(a)
   local requests = _G.pi_mention_symbols
   local now = vim.uv.now()
@@ -71,7 +73,7 @@ function M.symbols(a)
     return { done = false }
   end
   requests[a.id] = nil
-  return { done = true, symbols = request.symbols }
+  return { done = true, clients = request.clients, symbols = request.symbols }
 end
 
 return M
