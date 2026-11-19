@@ -22,14 +22,20 @@ type SymbolReply = { done: boolean; clients?: number; symbols?: unknown };
 /** Calls a function of `nvim.lua` in the user's Neovim; undefined when that fails. */
 export type NvimCall = (fn: string, args: object, signal: AbortSignal) => Promise<SymbolReply | undefined>;
 
-export type SymbolLookup = (query: string, signal: AbortSignal) => Promise<LspSymbol[] | undefined>;
+/** A `[@<scope>]@@<query>` token: `scope` names the goblin whose workspace to search. */
+export type SymbolQuery = { scope?: string; query: string };
 
 const POLL_MS = 30;
 const QUERY_TIMEOUT_MS = 3_000;
 
-/** The query of a `@@<query>` token ending at the cursor. */
-export function extractSymbolQuery(textBeforeCursor: string): string | undefined {
-	return textBeforeCursor.match(/(?:^|\s)@@(\S*)$/)?.[1];
+/** The `[@<scope>]@@<query>` token ending at the cursor. */
+export function extractSymbolQuery(textBeforeCursor: string): SymbolQuery | undefined {
+	const match = textBeforeCursor.match(/(?:^|\s)(?:@([^\s@]+))?@@(\S*)$/);
+	if (!match) {
+		return undefined;
+	}
+	const [, scope, query = ""] = match;
+	return scope === undefined ? { query } : { scope, query };
 }
 
 export function symbolRow(symbol: LspSymbol, cwd: string): { tag: string; detail: string; value: string } {
@@ -98,19 +104,27 @@ function unique(symbols: LspSymbol[]): LspSymbol[] {
 	});
 }
 
-/** Caches lookups per query for `ttlMs`; failed lookups are retried on the next call. */
-export function createSymbolCache(lookup: SymbolLookup, ttlMs: number): SymbolLookup {
-	const cache = new Map<string, { symbols: LspSymbol[]; fetchedAt: number }>();
-	return async (query, signal) => {
-		const hit = cache.get(query);
+export type Fetch<T> = (key: string, signal: AbortSignal) => Promise<T | undefined>;
+
+/** Caches fetches per key for `ttlMs` and shares one in flight; failed fetches are retried on the next call. */
+export function createCache<T>(fetch: Fetch<T>, ttlMs: number): Fetch<T> {
+	const cache = new Map<string, { value: T; fetchedAt: number }>();
+	const inflight = new Map<string, Promise<T | undefined>>();
+	return async (key, signal) => {
+		const hit = cache.get(key);
 		if (hit && Date.now() - hit.fetchedAt < ttlMs) {
-			return hit.symbols;
+			return hit.value;
 		}
 
-		const symbols = await lookup(query, signal);
-		if (symbols) {
-			cache.set(query, { symbols, fetchedAt: Date.now() });
+		let pending = inflight.get(key);
+		if (!pending) {
+			pending = fetch(key, signal).finally(() => inflight.delete(key));
+			inflight.set(key, pending);
 		}
-		return symbols;
+		const value = await pending;
+		if (value !== undefined) {
+			cache.set(key, { value, fetchedAt: Date.now() });
+		}
+		return value;
 	};
 }

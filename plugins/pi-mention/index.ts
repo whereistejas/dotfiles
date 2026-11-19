@@ -23,9 +23,13 @@
  *                         `@<query>` lists them first too.
  *
  *   @@<query>             workspace symbols from the LSP clients whose workspace overlaps the
- *                         cwd, in $NVIM and every other servery session. Selecting one inserts
- *                         `<path>:<line>:<col> (<Container.name>)`, the path relative to
- *                         the cwd. Results are cached per query for 30 seconds.
+ *                         cwd, in $NVIM and every other servery session, else from ctags.
+ *                         Selecting one inserts `<path>:<line>:<col> (<Container.name>)`, the
+ *                         path relative to the cwd. Results are cached per query for 30 seconds.
+ *
+ *   @<goblin>@@<query>    the same, in that goblin's workspace. Without a client rooted there,
+ *                         the cwd's clients answer for the files it left as they are, and
+ *                         ctags for the ones it changed.
  *
  * Cost control (repos with a lot of changes):
  *   - jj is only run for a path once the token contains `:` and the path resolves to an
@@ -45,6 +49,7 @@
 
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -58,7 +63,8 @@ import {
 } from "@earendil-works/pi-tui";
 
 import { type Goblin, goblinsOf } from "./goblins.ts";
-import { type NvimCall, type SymbolLookup, createSymbolCache, extractSymbolQuery, nvimServers, sessionSymbols, symbolRow } from "./lsp.ts";
+import { type NvimCall, createCache, extractSymbolQuery, nvimServers, sessionSymbols, symbolRow } from "./lsp.ts";
+import { type Exec, type WorkspaceSymbols, createWorkspaceSymbols } from "./scope.ts";
 
 type Bookmark = {
 	name: string;
@@ -79,6 +85,8 @@ type RepoData = {
 const FIELD = "\x1f"; // unit separator between fields in the jj template output
 const MAX_SUGGESTIONS = 20;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
+// ctags over a whole workspace prints a line per symbol.
+const MAX_TAGS_BYTES = 16 * 1024 * 1024;
 const CACHE_TTL_MS = 5_000;
 const ROOT_CACHE_TTL_MS = 30_000;
 // Keeps details aligned with pi's file suggestions (32-col primary column incl. 2-col gap).
@@ -126,11 +134,11 @@ type JjToken = {
 
 // Matches `@<token>` at the cursor, anchored on a whitespace/start boundary
 // (same boundary rule pi uses for `@` file mentions). Explicitly excludes the old
-// `@jj:` format to avoid confusion, and `@@` symbol mentions.
+// `@jj:` format to avoid confusion, and `[@<goblin>]@@` symbol mentions.
 function extractJjToken(textBeforeCursor: string): JjToken | undefined {
 	const match = textBeforeCursor.match(/(?:^|\s)@(?!jj:|@)([^\s]*)$/);
 	const raw = match?.[1];
-	if (raw === undefined) {
+	if (raw === undefined || raw.includes("@@")) {
 		return undefined;
 	}
 
@@ -244,6 +252,12 @@ function goblinToRow(goblin: Goblin): Row {
 
 function sessionGoblins(sessionFile: string | undefined): Goblin[] {
 	return sessionFile ? goblinsOf(sessionFile, join(homedir(), ".pi", "agent", "branches")) : [];
+}
+
+/** The folder a goblin of this session works in, while it still exists. */
+function goblinFolder(sessionFile: string | undefined, name: string): string | undefined {
+	const folder = sessionGoblins(sessionFile).find((g) => g.name === name)?.cwd;
+	return folder && existsSync(folder) ? folder : undefined;
 }
 
 /** This session's goblins whose name starts with `query`, else that fuzzily match its name or MR. */
@@ -641,24 +655,37 @@ function nvimCall(pi: ExtensionAPI, server: string): NvimCall {
 	};
 }
 
-function createSymbolProvider(current: AutocompleteProvider, cwd: string, lookup: SymbolLookup): AutocompleteProvider {
+function execIn(pi: ExtensionAPI): Exec {
+	return async (command, args, cwd) => {
+		const result = await pi.exec(command, args, { cwd, timeout: 10_000, maxBuffer: MAX_TAGS_BYTES }).catch(() => undefined);
+		return result && result.code === 0 && !result.truncated ? result.stdout : undefined;
+	};
+}
+
+function createSymbolProvider(
+	current: AutocompleteProvider,
+	cwd: string,
+	sessionFile: string | undefined,
+	lookup: WorkspaceSymbols,
+): AutocompleteProvider {
 	return {
 		async getSuggestions(lines, cursorLine, cursorCol, options): Promise<AutocompleteSuggestions | null> {
-			const query = extractSymbolQuery((lines[cursorLine] ?? "").slice(0, cursorCol));
-			if (query === undefined) {
+			const token = extractSymbolQuery((lines[cursorLine] ?? "").slice(0, cursorCol));
+			if (token === undefined) {
 				return current.getSuggestions(lines, cursorLine, cursorCol, options);
 			}
-			if (!query) {
+			const scope = token.scope === undefined ? cwd : goblinFolder(sessionFile, token.scope);
+			if (!token.query || !scope) {
 				return null;
 			}
 
-			const symbols = await lookup(query, options.signal);
+			const symbols = await lookup(scope, token.query, options.signal);
 			if (!symbols?.length || options.signal.aborted) {
 				return null;
 			}
 			return {
 				items: rowsToItems(symbols.slice(0, MAX_SUGGESTIONS).map((symbol) => symbolRow(symbol, cwd))),
-				prefix: `@@${query}`,
+				prefix: `${token.scope === undefined ? "" : `@${token.scope}`}@@${token.query}`,
 			};
 		},
 
@@ -679,16 +706,19 @@ function registerSymbolMentions(pi: ExtensionAPI, ctx: ExtensionContext): void {
 	}
 
 	let requests = 0;
-	const lookup = createSymbolCache(
-		(query, signal) =>
-			sessionSymbols(
-				nvimServers(server).map((other) => nvimCall(pi, other)),
-				{ id: `${process.pid}-${++requests}`, cwd: ctx.cwd, query },
-				signal,
-			),
+	const lsp = createCache((key, signal) => {
+		const [cwd = "", query = ""] = key.split("\0");
+		const calls = nvimServers(server).map((other) => nvimCall(pi, other));
+		return sessionSymbols(calls, { id: `${process.pid}-${++requests}`, cwd, query }, signal);
+	}, SYMBOL_CACHE_TTL_MS);
+	const lookup = createWorkspaceSymbols(
+		execIn(pi),
+		(dir, query, signal) => lsp(`${dir}\0${query}`, signal),
+		ctx.cwd,
 		SYMBOL_CACHE_TTL_MS,
 	);
-	ctx.ui.addAutocompleteProvider((current) => createSymbolProvider(current, ctx.cwd, lookup));
+	const sessionFile = ctx.sessionManager.getSessionFile();
+	ctx.ui.addAutocompleteProvider((current) => createSymbolProvider(current, ctx.cwd, sessionFile, lookup));
 }
 
 export default function (pi: ExtensionAPI): void {

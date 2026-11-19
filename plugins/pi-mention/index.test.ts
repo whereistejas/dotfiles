@@ -106,3 +106,42 @@ test("@ and @gg: list this session's goblins with their MR and state", async (t)
 	assert.deepEqual(applied, { lines: ["see @goblin-75-loan-variants"], cursorLine: 0, cursorCol: 28 });
 	assert.deepEqual(provider.applyCompletion(["@x"], 0, 2, { value: "@xyz", label: "" }, "@x"), { default: true });
 });
+
+test("@<goblin>@@<query> looks symbols up in that goblin's workspace", async (t) => {
+	const previous = { HOME: process.env.HOME, NVIM: process.env.NVIM };
+	process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mention-home-"));
+	process.env.NVIM = "test-socket";
+	t.after(() => {
+		fs.rmSync(process.env.HOME, { recursive: true, force: true });
+		for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+	});
+	const workspace = path.join(process.env.HOME, "repo-goblin-75");
+	fs.mkdirSync(workspace);
+	const record = path.join(process.env.HOME, ".pi", "agent", "branches", "a");
+	fs.mkdirSync(record, { recursive: true });
+	fs.writeFileSync(path.join(record, "meta.json"), JSON.stringify({ id: "a", name: "goblin-75-loan", receiverFile: "orc.jsonl", cwd: workspace, workspace }));
+
+	let start;
+	const providers = [];
+	const pi = {
+		on: (name, handler) => { if (name === "session_start") start = handler; },
+		async exec(command, args) {
+			if (command === "nvim") {
+				const inGoblin = args.at(-1).includes(workspace);
+				const symbols = [{ name: "bar", kind: "Method", container: "Foo", file: path.join(workspace, "src/a.rs"), line: 3, col: 5 }];
+				return { code: 0, stdout: JSON.stringify({ done: true, clients: inGoblin ? 1 : 0, symbols: inGoblin ? symbols : [] }), stderr: "", truncated: false };
+			}
+			return { code: 0, stdout: args[0] === "root" ? process.cwd() : "", stderr: "", truncated: false };
+		},
+	};
+	const fallback = { getSuggestions: async () => ({ items: [{ value: "file", label: "file" }], prefix: "@" }), applyCompletion: () => {}, shouldTriggerFileCompletion: () => true };
+	extension(pi);
+	await start({}, { mode: "tui", cwd: process.cwd(), sessionManager: { getSessionFile: () => "orc.jsonl" }, ui: { addAutocompleteProvider: (factory) => { providers.push(factory); } } });
+	const provider = providers.reduce((current, factory) => factory(current), fallback);
+	const suggest = (text) => provider.getSuggestions([text], 0, text.length, { signal: new AbortController().signal });
+
+	const result = await suggest("see @goblin-75-loan@@bar");
+	assert.equal(result.prefix, "@goblin-75-loan@@bar");
+	assert.deepEqual(result.items.map(item => item.value), [`${path.relative(process.cwd(), workspace)}/src/a.rs:3:5 (Foo.bar)`]);
+	assert.equal(await suggest("see @nobody@@bar"), null);
+});

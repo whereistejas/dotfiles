@@ -1,9 +1,10 @@
 # pi-mention
 
 Adds `@` autocomplete for jj bookmarks and commits, merged with pi's file
-completion, `@@` autocomplete for LSP symbols from the Neovim session pi
-runs in, and the session's pi-branch goblins (`@gg:`, and first under `@`).
+completion, `@@` autocomplete for LSP symbols from the servery Neovim sessions,
+and the session's pi-branch goblins (`@gg:`, and first under `@`).
 `goblins.ts` reads them from pi-branch's store, `~/.pi/agent/branches`.
+`@<goblin>@@<query>` looks symbols up in that goblin's workspace.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`.
 
@@ -16,16 +17,34 @@ pi loads `index.ts` through `jiti`, so there is no build step. After an edit, ru
 Run `node --test`. `index.test.ts` uses a Node module hook to stub `pi-tui`
 and exercises bounded subprocess output and truncation through autocomplete.
 `lsp.test.ts` covers the `@@` logic in `lsp.ts`, which imports nothing from pi.
-The goblin test points `HOME` at a temporary directory.
+`scope.test.ts` covers where `scope.ts` takes symbols from, with a fake `exec`
+and real files in a temporary directory. The goblin tests point `HOME` at a
+temporary directory.
 
 ## Neovim side
 
-- `@@` calls `nvim.lua` through `nvim --clean --headless --server $NVIM
-  --remote-expr`, which `dofile`s it on every call. It reuses the LSP clients
-  already running in that session and never starts one.
+- `@@` calls `nvim.lua` through `nvim --clean --headless --server <socket>
+  --remote-expr`, which `dofile`s it on every call, in `$NVIM` and every other
+  servery session (the `*.pipe` sockets beside it). It reuses the LSP clients
+  already running there and never starts one. A reply's `clients` count tells a
+  session without a client for the folder from one that found nothing.
 - `--remote-expr` is synchronous, so the first call starts `workspace/symbol` and
   pi polls until it is done. Requests in flight live in `_G.pi_mention_symbols`.
 - Lua runs in the user's editor. It must not steal focus, prompt or block.
+
+## Where symbols come from
+
+`scope.ts` picks the source for a folder, the cwd or a goblin's workspace:
+
+1. LSP clients whose workspace overlaps the folder, in any session.
+2. For a goblin without one: the cwd's clients, keeping only symbols in files
+   whose bytes match the goblin's copy, moved into its workspace. ctags covers the
+   files `jj diff --from <cwd's @> --to @` lists in the goblin's workspace.
+3. Otherwise ctags (universal-ctags) over `jj file list`.
+
+A goblin's working copy is often stale after its Orc rewrites its commits, so a
+failed `jj` call is retried with `--ignore-working-copy`. Never run
+`jj workspace update-stale` there: it would rewrite the goblin's files.
 
 ## pi runtime
 

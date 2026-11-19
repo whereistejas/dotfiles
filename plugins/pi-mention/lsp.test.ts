@@ -4,14 +4,16 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createSymbolCache, extractSymbolQuery, nvimServers, querySymbols, sessionSymbols, symbolRow } from "./lsp.ts";
+import { createCache, extractSymbolQuery, nvimServers, querySymbols, sessionSymbols, symbolRow } from "./lsp.ts";
 
 const symbol = { name: "bar", kind: "Method", container: "Foo", file: "/repo/src/a.rs", line: 3, col: 5 };
 
-test("extractSymbolQuery matches @@<query> at a word boundary only", () => {
-	assert.equal(extractSymbolQuery("see @@Foo"), "Foo");
-	assert.equal(extractSymbolQuery("@@"), "");
+test("extractSymbolQuery matches [@<goblin>]@@<query> at a word boundary only", () => {
+	assert.deepEqual(extractSymbolQuery("see @@Foo"), { query: "Foo" });
+	assert.deepEqual(extractSymbolQuery("@@"), { query: "" });
+	assert.deepEqual(extractSymbolQuery("see @goblin-75-loan@@Foo"), { scope: "goblin-75-loan", query: "Foo" });
 	assert.equal(extractSymbolQuery("a@@Foo"), undefined);
+	assert.equal(extractSymbolQuery("a@goblin@@Foo"), undefined);
 	assert.equal(extractSymbolQuery("@Foo"), undefined);
 	assert.equal(extractSymbolQuery("@@Foo bar"), undefined);
 });
@@ -77,10 +79,22 @@ test("querySymbols gives up once aborted or when Neovim fails", async () => {
 	assert.equal(await querySymbols(async () => undefined, { id: "2", cwd: "/repo", query: "x" }, new AbortController().signal), undefined);
 });
 
-test("the symbol cache serves fresh hits and never caches failures", async () => {
+test("the cache shares a fetch in flight", async () => {
+	let fetches = 0;
+	const get = createCache(async () => {
+		fetches++;
+		await new Promise((resolve) => setImmediate(resolve));
+		return [symbol];
+	}, 60_000);
+	const signal = new AbortController().signal;
+	assert.deepEqual(await Promise.all([get("bar", signal), get("bar", signal)]), [[symbol], [symbol]]);
+	assert.equal(fetches, 1);
+});
+
+test("the cache serves fresh hits and never caches failures", async () => {
 	const answers = [undefined, [symbol]];
 	let fetches = 0;
-	const get = createSymbolCache(async () => {
+	const get = createCache(async () => {
 		fetches++;
 		return answers.shift();
 	}, 60_000);
