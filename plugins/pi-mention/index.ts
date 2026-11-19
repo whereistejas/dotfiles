@@ -19,7 +19,8 @@
  *   @[<path>/]ff:<query>  files only, as if `@[<path>/]<query>` had been typed.
  *   @gg:<query>           goblins only: the pi-branch sessions that report to this one, with
  *                         the MR a `goblin-<mr>-<mr-desc>` name points at and their state.
- *                         Selecting one inserts its name. `@<query>` lists them first too.
+ *                         Selecting one inserts `@<name>` without a trailing space.
+ *                         `@<query>` lists them first too.
  *
  *   @@<query>             workspace symbols from the LSP clients of the Neovim session in
  *                         $NVIM whose workspace overlaps the cwd. Selecting one inserts
@@ -236,17 +237,18 @@ function filterBookmarks(
 
 function goblinToRow(goblin: Goblin): Row {
 	return {
-		tag: goblin.name,
+		tag: `@${goblin.name}`,
 		detail: `goblin${goblin.mr === undefined ? "" : ` !${goblin.mr}`} · ${goblin.state} · ${goblin.cwd}`,
 	};
 }
 
+function sessionGoblins(sessionFile: string | undefined): Goblin[] {
+	return sessionFile ? goblinsOf(sessionFile, join(homedir(), ".pi", "agent", "branches")) : [];
+}
+
 /** This session's goblins whose name starts with `query`, else that fuzzily match its name or MR. */
 function goblinRows(sessionFile: string | undefined, query: string): Row[] {
-	if (!sessionFile) {
-		return [];
-	}
-	const goblins = goblinsOf(sessionFile, join(homedir(), ".pi", "agent", "branches"));
+	const goblins = sessionGoblins(sessionFile);
 	const q = query.trim();
 	const prefixed = goblins.filter((g) => g.name.startsWith(q.toLowerCase()));
 	const matched = prefixed.length > 0 ? prefixed : fuzzyFilter(goblins, q, (g) => `${g.name} ${g.mr ?? ""}`);
@@ -604,7 +606,8 @@ function createCommitProvider(
 
 		applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
 			// `@<path>:` hints must not get a trailing space; the user keeps typing the id.
-			if (item.value.endsWith(":")) {
+			// Nor must goblins, which a `@@<query>` symbol lookup may follow.
+			if (item.value.endsWith(":") || sessionGoblins(sessionFile).some((g) => `@${g.name}` === item.value)) {
 				const line = lines[cursorLine] ?? "";
 				const before = line.slice(0, cursorCol - prefix.length);
 				const after = line.slice(cursorCol);

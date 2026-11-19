@@ -88,16 +88,21 @@ test("@ and @gg: list this session's goblins with their MR and state", async (t)
 		on: (name, handler) => { if (name === "session_start") start = handler; },
 		async exec(command, args) { return { code: args[0] === "--version" ? 0 : 1, stdout: "", stderr: "", truncated: false }; },
 	};
-	const current = { getSuggestions: async () => null, applyCompletion: () => {}, shouldTriggerFileCompletion: () => true };
+	const current = { getSuggestions: async () => null, applyCompletion: () => ({ default: true }), shouldTriggerFileCompletion: () => true };
 	extension(pi);
 	await start({}, { mode: "tui", cwd: process.cwd(), sessionManager: { getSessionFile: () => "orc.jsonl" }, ui: { addAutocompleteProvider: (factory) => { provider = factory(current); } } });
 	const suggest = async (text) => (await provider.getSuggestions([text], 0, text.length, { signal: new AbortController().signal }))?.items ?? [];
 
 	const all = await suggest("@gg:");
-	assert.deepEqual(all.map(item => item.value), ["goblin-75-loan-variants", "goblin-80-lots", "scout-auth"]);
+	assert.deepEqual(all.map(item => item.value), ["@goblin-75-loan-variants", "@goblin-80-lots", "@scout-auth"]);
 	assert.match(all[0].label, /goblin !75 · idle · \/work\/goblin-75-loan-variants/);
 	assert.match(all[1].label, /goblin !80 · exited/);
 	assert.match(all[2].label, /goblin · starting/);
-	assert.deepEqual((await suggest("@gg:80")).map(item => item.value), ["goblin-80-lots"]);
-	assert.deepEqual((await suggest("@goblin-7")).map(item => item.value), ["goblin-75-loan-variants"]);
+	assert.deepEqual((await suggest("@gg:80")).map(item => item.value), ["@goblin-80-lots"]);
+	assert.deepEqual((await suggest("@goblin-7")).map(item => item.value), ["@goblin-75-loan-variants"]);
+
+	// A goblin is inserted without a trailing space, so `@@<query>` can follow it.
+	const applied = provider.applyCompletion(["see @gg:75"], 0, 10, all[0], "@gg:75");
+	assert.deepEqual(applied, { lines: ["see @goblin-75-loan-variants"], cursorLine: 0, cursorCol: 28 });
+	assert.deepEqual(provider.applyCompletion(["@x"], 0, 2, { value: "@xyz", label: "" }, "@x"), { default: true });
 });
