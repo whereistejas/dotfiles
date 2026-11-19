@@ -26,43 +26,75 @@ local count_stale_messages = function(nvim)
 	return n
 end
 
-h.test("a log whose working copy goes stale keeps its lines and shows a notice", function()
+-- Through input: a request would hang on a prompt the failure raises.
+local new_on_top = function(nvim) vim.rpcrequest(nvim.chan, "nvim_input", "ggc") end
+
+local op_count = function(dir)
+	local out = h.jj(dir, { "op", "log", "--ignore-working-copy", "--no-graph", "-T", [["x\n"]] })
+	return #vim.split(out, "\n", { trimempty = true })
+end
+
+h.test("a log never snapshots the working copy", function()
 	local repo = h.repo()
 	local nvim = h.nvim(repo.main)
 	local buf = h.lua(nvim, open_log, { repo.main })
-	local before = h.wait_for(nvim, has_lines, { buf })
+	h.wait_for(nvim, has_lines, { buf })
+	local before = op_count(repo.main)
 
-	h.make_stale(repo)
+	h.lua(nvim, [[
+		local root = ...
+		vim.cmd("split " .. vim.fn.fnameescape(vim.fs.joinpath(root, "file")))
+		vim.api.nvim_buf_set_lines(0, 0, -1, false, { "edited" })
+		vim.cmd.write()
+		vim.api.nvim_exec_autocmds("FocusGained", {})
+		require("jumanji").refresh_root(root)
+	]], { repo.main })
+	vim.wait(500)
 
-	h.truthy(h.wait_for(nvim, notice, { buf }), "no stale notice")
-	h.truthy(h.lua(nvim, notice, { buf }):find("U", 1, true), "the notice doesn't mention U")
-	h.eq(before, h.lua(nvim, has_lines, { buf }))
+	h.eq(before, op_count(repo.main))
 end)
 
-h.test("a stale log warns once, in one line, however often it refreshes", function()
+h.test("a log whose working copy goes stale keeps showing it, without a notice", function()
 	local repo = h.repo()
 	local nvim = h.nvim(repo.main)
 	local buf = h.lua(nvim, open_log, { repo.main })
 	h.wait_for(nvim, has_lines, { buf })
 
 	h.make_stale(repo)
+	h.lua(nvim, [[require("jumanji").refresh_root(...)]], { repo.main })
+
+	h.truthy(h.lua(nvim, has_lines, { buf }), "the log is empty")
+	h.truthy(h.lua(nvim, no_notice, { buf }), "a stale notice without any action")
+	h.eq(0, count_stale_messages(nvim))
+end)
+
+h.test("an action jj refuses on a stale working copy shows the notice", function()
+	local repo = h.repo()
+	local nvim = h.nvim(repo.main)
+	local buf = h.lua(nvim, open_log, { repo.main })
+	h.wait_for(nvim, has_lines, { buf })
+	h.make_stale(repo)
+
+	new_on_top(nvim)
+
+	h.truthy(h.wait_for(nvim, notice, { buf }), "no stale notice")
+	h.truthy(h.lua(nvim, notice, { buf }):find("U", 1, true), "the notice doesn't mention U")
+end)
+
+h.test("a stale log warns once, in one line, however often an action fails", function()
+	local repo = h.repo()
+	local nvim = h.nvim(repo.main)
+	local buf = h.lua(nvim, open_log, { repo.main })
+	h.wait_for(nvim, has_lines, { buf })
+	h.make_stale(repo)
+
+	new_on_top(nvim)
 	h.wait_for(nvim, notice, { buf })
-	h.jj(repo.other, { "describe", "-m", "another operation" })
-	h.lua(nvim, [[require("jumanji").refresh_root(...)]], { repo.main })
-	h.lua(nvim, [[require("jumanji").refresh_root(...)]], { repo.main })
+	new_on_top(nvim)
+	vim.wait(500)
 
 	h.not_blocked(nvim)
 	h.eq(1, count_stale_messages(nvim))
-end)
-
-h.test("a log opened on a stale working copy shows the notice", function()
-	local repo = h.repo()
-	h.make_stale(repo)
-	local nvim = h.nvim(repo.main)
-
-	local buf = h.lua(nvim, open_log, { repo.main })
-
-	h.truthy(h.wait_for(nvim, notice, { buf }), "no stale notice")
 end)
 
 h.test("U in the log updates the stale working copy and clears the notice", function()
@@ -71,6 +103,7 @@ h.test("U in the log updates the stale working copy and clears the notice", func
 	local buf = h.lua(nvim, open_log, { repo.main })
 	h.wait_for(nvim, has_lines, { buf })
 	h.make_stale(repo)
+	new_on_top(nvim)
 	h.wait_for(nvim, notice, { buf })
 
 	vim.rpcrequest(nvim.chan, "nvim_input", "U")

@@ -57,20 +57,6 @@ vim.api.nvim_create_autocmd("BufReadCmd", {
 local has_snacks, snacks_sources = pcall(require, "snacks.picker.config.sources")
 if has_snacks then require("jumanji.picker").register(snacks_sources) end
 
-local snapshot_group = vim.api.nvim_create_augroup("jumanji-snapshot", { clear = true })
-vim.api.nvim_create_autocmd("BufWritePost", {
-	group = snapshot_group,
-	callback = function(args)
-		if package.loaded.jumanji then require("jumanji").snapshot(vim.fs.abspath(args.file)) end
-	end,
-})
-vim.api.nvim_create_autocmd("FocusGained", {
-	group = snapshot_group,
-	callback = function()
-		if package.loaded.jumanji then require("jumanji").snapshot() end
-	end,
-})
-
 vim.api.nvim_create_user_command("J", function(opts)
 	require("jumanji.cmd").run(opts.args)
 end, {

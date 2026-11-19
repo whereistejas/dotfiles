@@ -11,7 +11,7 @@ local stale_ns = vim.api.nvim_create_namespace("jumanji-stale")
 -- Log buffers, keyed by bufnr:
 -- { root = string, revset = string?, rows = table, items = table, expanded = { [change_id] = true },
 --   selected = { [change_id] = true }, stale = boolean? (the repo changed while no window showed it),
---   wc_stale = boolean? (jj can't read the log until the working copy is updated) }
+--   wc_stale = boolean? (jj refused an action until the working copy is updated) }
 local views = {}
 
 -- Changed files per commit id: { { status = string, path = string } }
@@ -229,22 +229,9 @@ local function refresh(buf)
 	view.stale = nil
 	local rows, err = jj.log(view.root, view.revset)
 	if not rows then
-		if not jj.is_stale(err) then
-			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
-			return
-		end
-
-		-- Every jj operation in the repo refreshes the log, so warn only once, in
-		-- one line: a message longer than that waits for Enter, which blocks an
-		-- nvim with no UI attached.
-		if not view.wc_stale then
-			vim.notify("jumanji: the working copy is stale, press U in the log to update it", vim.log.levels.WARN)
-		end
-		view.wc_stale = true
-		render(buf)
+		vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
 		return
 	end
-	view.wc_stale = nil
 
 	local cursors = {}
 	for _, win in ipairs(vim.fn.win_findbuf(buf)) do
@@ -301,20 +288,6 @@ function M.refresh_root(root)
 	end
 end
 
---- Snapshot the working copy of every repo with a log open, so edits made
---- outside jj show up. Logs refresh through their watchers.
----@param path string? only the repo containing this file
-function M.snapshot(path)
-	-- Compare real paths: a symlink (like macOS's /tmp) can lead to either side.
-	path = path and vim.uv.fs_realpath(path)
-	local roots = {}
-	for _, view in pairs(views) do
-		local real_root = vim.uv.fs_realpath(view.root) or view.root
-		if not path or vim.startswith(path, real_root .. "/") then roots[view.root] = true end
-	end
-	for root in pairs(roots) do jj.snapshot(root) end
-end
-
 --- Expand the commit under the cursor: show its message and changed files.
 function M.expand()
 	local buf = vim.api.nvim_get_current_buf()
@@ -366,14 +339,35 @@ function M.preview(in_tab)
 	end
 end
 
+-- Show or clear the stale working-copy notice on the root's logs; returns
+-- whether any log changed.
+local function set_wc_stale(root, wc_stale)
+	local changed = false
+	for buf, view in pairs(views) do
+		if view.root == root and view.wc_stale ~= wc_stale then
+			view.wc_stale = wc_stale
+			render(buf)
+			changed = true
+		end
+	end
+	return changed
+end
+
 -- Run a jj command that changes the repo. The log refreshes through its
 -- watcher; buffers of files jj rewrote reload (with 'autoread').
 local function exec(root, args)
 	local ok, err = jj.exec(root, args)
 	if not ok then
-		vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
+		if not jj.is_stale(err) then
+			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
+		elseif set_wc_stale(root, true) then
+			-- Warn once, in one line: a longer message waits for Enter, which
+			-- blocks an nvim with no UI attached.
+			vim.notify("jumanji: the working copy is stale, press U in the log to update it", vim.log.levels.WARN)
+		end
 		return false
 	end
+	set_wc_stale(root, nil)
 	vim.cmd.checktime()
 	return true
 end
@@ -420,8 +414,7 @@ function M.update_stale()
 		end
 
 		vim.cmd.checktime()
-		-- update-stale records no operation, so the watcher won't refresh the log.
-		M.refresh_root(root)
+		set_wc_stale(root, nil)
 	end)
 end
 

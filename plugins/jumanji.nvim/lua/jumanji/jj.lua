@@ -76,7 +76,7 @@ end
 ---@param revset string?
 ---@return table? rows, string? err
 function M.log(root, revset)
-	local cmd = { "jj", "log", "--color=never", "--no-pager", "-T", TEMPLATE }
+	local cmd = { "jj", "log", "--ignore-working-copy", "--color=never", "--no-pager", "-T", TEMPLATE }
 	if revset then
 		vim.list_extend(cmd, { "-r", revset })
 	end
@@ -308,13 +308,6 @@ function M.repo_dir(root)
 	local target = vim.trim(table.concat(vim.fn.readfile(path), "\n"))
 	if not vim.startswith(target, "/") then target = vim.fs.joinpath(root, ".jj", target) end
 	return vim.fs.normalize(target)
-end
-
---- Snapshot the working copy in the background. Creates an operation only
---- when files changed, which the log watchers pick up.
----@param root string
-function M.snapshot(root)
-	vim.system({ "jj", "util", "snapshot" }, { cwd = root })
 end
 
 -- The working copy's workspace, unless it's the default one, and its change id.
