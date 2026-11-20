@@ -221,10 +221,17 @@ ripgrep (`rg`) recurses by default — never use `-r` for recursion, that's a gr
 
 ## Environment
 
-`pi` is installed globally with npm under the nvm default node (v22.21.1):
-`~/.nvm/versions/node/v22.21.1/bin/pi` →
-`.../lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`, run with a
-`node` shebang. No bun install, no `~/.local/bin/pi` wrapper — bare `pi` works in any shell.
+`pi` is a managed install from pi's own installer, upgraded with `pi update`; there is no
+npm global install under nvm. `~/.pi` is a symlink to the dotfiles' `config/pi`, and
+`config/pi/agent/bin/` and `config/pi/agent/install/` are git-ignored.
+
+- `~/.local/bin/pi` → `~/.pi/agent/bin/pi`, a launcher script. It reads the version from
+  `~/.pi/agent/install/current-version` and runs
+  `~/.pi/agent/install/releases/<version>/node_modules/.bin/pi`. Earlier releases stay
+  alongside it
+- The CLI has an `env node` shebang and the installer's own node
+  (`~/.local/share/pi-node`) isn't present, so it runs on the first `node` on `PATH`:
+  Homebrew's `/opt/homebrew/bin/node`
 
 ## Editor / Neovim
 
