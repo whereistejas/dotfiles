@@ -36,6 +36,9 @@ if vim.env.SSH_TTY then
 		paste = { ["+"] = local_paste, ["*"] = local_paste },
 	}
 end
+-- Neovide: Option sends <M-…> (Ghostty's macos-option-as-alt). Set unconditionally:
+-- a server servery attaches Neovide to later never saw g:neovide at startup.
+vim.g.neovide_input_macos_option_key_is_meta = "both"
 vim.opt.signcolumn = "yes"
 vim.opt.cursorline = true
 vim.opt.winborder = "single"

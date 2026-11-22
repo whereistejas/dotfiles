@@ -1,2 +1,8 @@
 neovim-bin = "/opt/homebrew/bin/nvim"
 system-native-tabs = true
+# Cmd+H is nvim's <D-h> (focus split left), not Hide.
+system-hide-hotkey = false
+
+[font]
+normal = ["Berkeley Mono", "JuliaMono"]
+size = 14
