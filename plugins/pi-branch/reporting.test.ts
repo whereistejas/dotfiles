@@ -4,7 +4,7 @@ import "./test-hooks.ts";
 
 const { Worker } = await import("./worker.ts");
 const { Receiver } = await import("./receiver.ts");
-const { inbox, post, saveMeta, readJson, statusFile } = await import("./store.ts");
+const { inbox, post, saveMeta, readJson, statusFile, writeJson } = await import("./store.ts");
 
 const meta = (id: string) => ({ id, name: id, flow: "tool", cwd: process.cwd(), workerFile: `${id}.jsonl`, receiverFile: "parent.jsonl", createdAt: "now" });
 const assistant = (id: string, text: string) => ({ type: "message", id, message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" } });
@@ -70,4 +70,34 @@ test("a receiver leaves the reports of a goblin another Orc adopted to that Orc"
 	receiver.poll(ctx);
 	assert.deepEqual(calls, []);
 	assert.equal(inbox(m.id, "to-receiver").length, 1);
+});
+
+test("a report is tagged as a goblin's and lists the Orc's other running goblins", () => {
+	const orc = (id: string) => ({ ...meta(id), receiverFile: "tagging-orc.jsonl" });
+	const [done, busy, idle] = [orc("tag-done"), orc("tag-busy"), orc("tag-idle")];
+	for (const m of [done, busy, idle]) saveMeta(m);
+	writeJson(statusFile(done.id), { state: "idle" });
+	writeJson(statusFile(busy.id), { state: "running" });
+	writeJson(statusFile(idle.id), { state: "idle" });
+	post(done.id, "to-receiver", { id: "tagged", text: "All green" });
+	const calls = [];
+	const ctx = { isIdle: () => true, sessionManager: { getSessionFile: () => "tagging-orc.jsonl", getBranch: () => [] } };
+	new Receiver({ sendMessage(message) { calls.push(message); } }, ctx).poll(ctx);
+
+	assert.equal(calls.length, 1);
+	const report = calls[0].content;
+	assert.match(report, /^<goblin-report name="tag-done" state="idle">\n[\s\S]*All green[\s\S]*<\/goblin-report>$/);
+	assert.match(report, /Goblins still running:\n- tag-busy\n<\/goblin-report>$/);
+});
+
+test("a report says so when no other goblin is running", () => {
+	const m = { ...meta("tag-alone"), receiverFile: "lonely-orc.jsonl" };
+	saveMeta(m);
+	writeJson(statusFile(m.id), { state: "idle" });
+	post(m.id, "to-receiver", { id: "alone", text: "Finished alone" });
+	const calls = [];
+	const ctx = { isIdle: () => true, sessionManager: { getSessionFile: () => "lonely-orc.jsonl", getBranch: () => [] } };
+	new Receiver({ sendMessage(message) { calls.push(message); } }, ctx).poll(ctx);
+
+	assert.match(calls[0].content, /No other goblins are running\.\n<\/goblin-report>$/);
 });

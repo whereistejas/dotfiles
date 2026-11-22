@@ -130,6 +130,14 @@ starts, so every delegated session is a TUI the user can join.
     that run without a timer-based pending-wake guard.
 - `content` is a preview of at most about 4 KiB plus the worker session path, so
   the full answer stays readable on demand.
+- `content` is wrapped in `<goblin-report name="…" state="…">`, a notice in
+  `<goblin-notice name="…">`, so the receiver never takes a goblin's words for the
+  user's. A tool guideline says those tags, and `<session-message>`, are never the
+  user speaking and never written by the agent. Borrowed from opencode's
+  `<background-result>`.
+- A report ends with the receiver's other goblins that are still running or
+  starting ("Goblins still running:" and one `- name` per line), or "No other
+  goblins are running.", so the receiver knows what's pending without a `list`.
 - A worker that's steered or followed up and settles again reports again. Each
   report covers only what's new since the last one.
 - A report addressed to a receiver that isn't running waits in its inbox and is
@@ -234,7 +242,8 @@ for it. The tool guidelines forbid sending on the agent's own initiative.
   sessions by name, full id or short id, and refuses ambiguous or unknown targets.
   It writes the message to the target's inbox.
 - Every session polls its inbox with the branch poll. A message is posted as a
-  `session-message` custom message that names the sender. It starts a turn if
+  `session-message` custom message that names the sender, wrapped in
+  `<session-message from="<sender name>" kind="request|ack|reply">`. It starts a turn if
   the session is idle and lands as a steer if it's busy. The receiving agent is
   told to act on the message and not to reply with `send`: the extension answers
   for it.

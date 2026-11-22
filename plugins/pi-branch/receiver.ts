@@ -3,6 +3,10 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { REPORT_TYPE } from "./fork.ts";
 import { type Exit, exitFile, inbox, listMetas, loadMeta, type Meta, readJson, type Status, statusFile } from "./store.ts";
 
+/** The tags around everything a goblin posts, so the Orc never mistakes it for the user speaking. */
+export const REPORT_TAG = "goblin-report";
+export const NOTICE_TAG = "goblin-notice";
+
 const PREVIEW_BYTES = 4096;
 
 /** The session a branch reports to: posts each report once, waking the agent if it's idle. */
@@ -58,9 +62,12 @@ export class Receiver {
 	private deliver(ctx: ExtensionContext, meta: Meta, reportId: string, body: string, notice = false) {
 		if (this.delivered.has(reportId)) return;
 		this.delivered.add(reportId);
+		const content = notice
+			? `<${NOTICE_TAG} name="${meta.name}">\nGoblin **${meta.name}** ${body}\n</${NOTICE_TAG}>`
+			: `<${REPORT_TAG} name="${meta.name}" state="${stateOf(meta)}">\nGoblin **${meta.name}** reported:\n\n${body}\n\nFull transcript: ${meta.workerFile}\n\n${this.stillRunning(meta)}\n</${REPORT_TAG}>`;
 		const message = {
 			customType: REPORT_TYPE,
-			content: notice ? `Goblin **${meta.name}** ${body}` : `Goblin **${meta.name}** reported:\n\n${body}\n\nFull transcript: ${meta.workerFile}`,
+			content,
 			display: true,
 			details: { branchId: meta.id, reportId },
 		};
@@ -74,6 +81,18 @@ export class Receiver {
 		}
 		this.pi.sendMessage(message, { triggerTurn: true });
 	}
+
+	/** The Orc's other goblins still at work, so a report never leaves it guessing what's pending. */
+	private stillRunning(reporter: Meta): string {
+		const running = this.branches.filter((m) => m.id !== reporter.id && ["running", "starting"].includes(stateOf(m)));
+		if (running.length === 0) return "No other goblins are running.";
+		return `Goblins still running:\n${running.map((m) => `- ${m.name}`).join("\n")}`;
+	}
+}
+
+export function stateOf(meta: Meta): string {
+	if (fs.existsSync(exitFile(meta.id))) return "exited";
+	return readJson<Status>(statusFile(meta.id))?.state ?? "starting";
 }
 
 export function preview(text: string, max = PREVIEW_BYTES): string {

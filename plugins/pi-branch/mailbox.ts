@@ -7,6 +7,9 @@ import { type Message, messagesIn, newId, postTo, readJson, ROOT, sessionDir, wr
 
 export const MESSAGE_TYPE = "session-message";
 
+/** The tag around every message from another session, so it's never mistaken for the user speaking. */
+export const MESSAGE_TAG = "session-message";
+
 /** A running pi session that can be messaged. */
 export interface Presence {
 	id: string;
@@ -125,7 +128,8 @@ export class Mailbox {
 		const kind = letter.kind ?? "request";
 		this.delivered.add(letter.id);
 		const { content, options } = DELIVERY[kind];
-		this.pi.sendMessage({ customType: MESSAGE_TYPE, content: content(letter), display: true, details: { messageId: letter.id, from: letter.from.id, kind } }, options(ctx.isIdle()));
+		const tagged = `<${MESSAGE_TAG} from="${letter.from.name}" kind="${kind}">\n${content(letter)}\n</${MESSAGE_TAG}>`;
+		this.pi.sendMessage({ customType: MESSAGE_TYPE, content: tagged, display: true, details: { messageId: letter.id, from: letter.from.id, kind } }, options(ctx.isIdle()));
 		if (kind !== "request") return;
 
 		send(this.self, letter.from, letter.text, "ack");

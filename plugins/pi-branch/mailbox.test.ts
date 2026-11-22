@@ -156,3 +156,11 @@ test("a branch tells its owner, without waking it, that a session messaged it an
 	assert.match(calls[0].message.content, /impl-x[\s\S]*asker[\s\S]*acknowledged[\s\S]*Push the stack/);
 	assert.doesNotMatch(calls[0].message.content, /reported/);
 });
+
+test("a message from another session is tagged with its sender and kind", () => {
+	const from = session("tagsend1", "tagger");
+	const to = endpoint(session("tagrecv1", "tagged"));
+	send(from, session("tagrecv1", "tagged"), "Check the stack");
+	to.poll();
+	assert.match(to.calls[0].message.content, /^<session-message from="tagger" kind="request">\n[\s\S]*Check the stack[\s\S]*\n<\/session-message>$/);
+});
