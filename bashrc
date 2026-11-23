@@ -107,7 +107,6 @@ cfg-jj() { $EDITOR "$DOTFILES/config/jj/config.toml" ;}
 rld-bashrc() { source "$DOTFILES/bashrc" ;}
 
 # Interactive settings
-set -o vi
 if [[ $- == *i* ]] && [ -t 1 ] && command -v fortune >/dev/null && command -v cowsay >/dev/null; then
     fortune | cowsay
 fi
