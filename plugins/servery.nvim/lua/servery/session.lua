@@ -68,8 +68,8 @@ function Session:display_name()
 	end
 end
 
----A short description of what the session is doing: the name set with
----`:SvName`, or the title of a terminal in the session, or the focused file.
+---A short description of what the session is doing: the name it was saved
+---under, or the title of a terminal in the session, or the focused file.
 ---A trailing " - <dir>" is dropped since the directory is already shown.
 ---@return string?
 function Session:title()
@@ -91,7 +91,7 @@ function Session:search_text()
 	return self:display_name() .. (title and (" " .. title) or "")
 end
 
----The name commands refer to the session by: its `:SvName`, else its display name
+---The name commands refer to the session by: its saved name, else its display name
 ---@return string
 function Session:name() return self.server and self.server.name or self:display_name() end
 

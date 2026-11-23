@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/17ae8112-29fa-4467-ad2b-98180412a127
 ## The workflow
 
 1. Configure the directories you want to appear in the UI
-2. Use `:Sv` (or configure a keymap) to jump between them
+2. Use `:S` (or configure a keymap) to jump between them
 3. Profit
 
 ## Features
@@ -27,8 +27,6 @@ https://github.com/user-attachments/assets/17ae8112-29fa-4467-ad2b-98180412a127
   * [fzf-lua](https://github.com/ibhagwan/fzf-lua)
   * [mini.pick](https://github.com/nvim-mini/mini.pick)
   * [telescope](https://github.com/nvim-telescope/telescope.nvim)
-
-* `:Sv` does all the stuff
 
 ## Install/configure
 
@@ -60,7 +58,7 @@ require("servery").setup({
 		)
 	end,
 	session_dir = vim.fs.normalize(vim.fs.joinpath(vim.fn.stdpath("run"), "..", "servery")),
-	-- Where `:SvSave` keeps saved sessions.
+	-- Where `:Sc <name>` keeps saved sessions.
 	saved_dir = vim.fs.joinpath(vim.fn.stdpath("state"), "servery", "saved"),
 	-- Command and additional argument(s) used to start a new session. servery appends
 	-- `--headless --listen {socket}`.
@@ -114,26 +112,27 @@ require("servery").setup({
 
 ## Keybinds/commands
 
-* `:Sv`: Open the servery ui.
-* `:[N]Sv[!]`: Go to the nth last visited session. Also stops the current session if `!` is used.
-* `:Sv[!] [dir]`: Go to the session in `[dir]`, creating it if it's not already open. Also stops the current session if `!` is used.
-* `:SvStop[!]`: Close the current session and move to the last visited one. Use `!` to
-  close it despite unsaved changes.
-* `:[N]SvStop`: Close the nth last visited session.
-* `:SvStop [name]`: Close the session with that `:SvName`, else the one in the folder
-  `[name]`. A name that matches several sessions is an error.
-* `:SvName [name]`: Name the current session in the ui (no argument clears it).
-  Unnamed sessions show the title of a terminal running in them, or the
-  focused file
-* `:SvSave [name]`: Save the current session by name (defaults to its `:SvName`)
-  so it can be reopened later, including `pi` terminals (`pi --session`).
-* `:SvClosed`: Pick a saved session that isn't running and reopen it.
+* `:S`: Open the servery ui.
+* `:Sn[!] [dir]` / `:Snew`: Start a new session in `[dir]` (default: the cwd), even
+  if one is already running there. Also stops the current session if `!` is used.
+* `:So <name>` / `:Sopen`: Go to the running session saved under `<name>`, else the
+  one in the folder `<name>`. If none is running, restore the saved session
+  `<name>`, else start one in the configured folder `<name>`. A name that matches
+  several running sessions is an error.
+* `:[N]So`: Go to the nth last visited session.
+* `:Sc[!]` / `:Sclose`: Close the current session and move to the last visited one.
+  Use `!` to close it despite unsaved changes.
+* `:Sc[!] <name>`: Save the current session as `<name>`, including `pi` terminals
+  (`pi --session`), then close it. It stays open if the save fails. Running
+  sessions show their saved name in the ui; unnamed ones show the title of a
+  terminal running in them, or the focused file.
+* `:[N]Sc[!]`: Close the nth last visited session.
 
 Keymaps should be set up manually:
 
 ``` lua
-vim.keymap.set("n", "<c-f>", "<cmd>Sv<cr>", { desc = "Switch nvim sessions" })
-vim.keymap.set("n", "ZV", "<cmd>1Sv<cr>", { desc = "Go to previous session" })
+vim.keymap.set("n", "<c-f>", "<cmd>S<cr>", { desc = "Switch nvim sessions" })
+vim.keymap.set("n", "ZV", "<cmd>1So<cr>", { desc = "Go to previous session" })
 ```
 
 ## Why servery.nvim?

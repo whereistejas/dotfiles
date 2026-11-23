@@ -6,7 +6,7 @@ local M = {}
 ---@alias servery.ui_provider "builtin" | "snacks" | "fzf" | "telescope" | "mini_pick"
 ---@alias servery.action "switch" | "switch_and_detach" | "spawn" | "detach"
 
----Sessions with `:SvName` `name`, else those whose display name is `name`
+---Sessions saved as `name`, else those whose display name is `name`
 ---@param sessions servery.Session[]
 ---@param name string
 ---@return servery.Session[]
@@ -44,7 +44,7 @@ local get_session = function(opts)
 		local found = find_by_name(sessions, opts.name)
 		if #found > 1 then
 			utils.notify_error(
-				"Session name '%s' is ambiguous: %d sessions match. Name them with :SvName",
+				"Session name '%s' is ambiguous: %d sessions match",
 				opts.name,
 				#found
 			)
@@ -63,84 +63,92 @@ local complete_names = function(sessions)
 	return vim.fn.uniq(vim.fn.sort(names))
 end
 
+---Switch to the session named `name`: a running one, else a saved one, else
+---a configured folder
+---@param name string
+local open = function(name)
+	local session, ambiguous = get_session({ name = name, status = "active" })
+	if ambiguous then
+		return
+	elseif session then
+		return session:switch()
+	end
+
+	local saved = require("servery.saved")
+	if vim.iter(saved.list()):any(function(s) return s.name == name end) then
+		return saved.restore(name)
+	end
+
+	session, ambiguous = get_session({ name = name, status = "inactive" })
+	if session then
+		session:switch()
+	elseif not ambiguous then
+		utils.notify_error("No session found named '%s'", name)
+	end
+end
+
+---@param names string[]
+---@param fn fun(args: vim.api.keyset.create_user_command.command_args)
+---@param opts vim.api.keyset.user_command
+local create_cmd = function(names, fn, opts)
+	for _, name in ipairs(names) do
+		vim.api.nvim_create_user_command(name, fn, opts)
+	end
+end
+
 local setup_cmds = function()
-	vim.api.nvim_create_user_command("Sv", function(args)
+	vim.api.nvim_create_user_command("S", function() M.show_ui() end, {})
+
+	create_cmd({ "Sn", "Snew" }, function(args)
+		local dir = args.fargs[1] or vim.fn.getcwd()
+		local stat = vim.uv.fs_stat(vim.fs.normalize(dir))
+		if stat and stat.type == "directory" then
+			utils.switch_to(spawn_nvim(dir), args.bang)
+		else
+			utils.notify_error("No such directory found '%s'", dir)
+		end
+	end, { nargs = "?", bang = true, complete = "dir" })
+
+	create_cmd({ "So", "Sopen" }, function(args)
 		local count = args.count ~= 0 and args.count or nil
-		local arg = args.fargs[1]
-		local bang = args.bang
+		local name = args.fargs[1]
 
-		assert(not (count and arg), "Cannot combine forms `:[N]Sv` and `:Sv [dir]`")
+		assert(not (count and name), "Cannot combine forms `:[N]So` and `:So [name]`")
 
-		if count or arg then
-			local session, ambiguous = get_session({ count = count, name = arg })
+		if count then
+			local session = get_session({ count = count })
 			if session then
 				session:switch()
-			elseif arg and not ambiguous then
-				local stat = vim.uv.fs_stat(vim.fs.normalize(arg))
-				if stat and stat.type == "directory" then
-					utils.switch_to(spawn_nvim(arg), bang)
-				else
-					utils.notify_error("No such directory found '%s'", arg)
-				end
 			end
+		elseif name then
+			open(name)
 		else
-			M.show_ui()
+			utils.notify_error("Give a session name or count, e.g. `:So <name>` or `:1So`")
 		end
 	end, {
 		nargs = "?",
 		count = true,
-		bang = true,
-		complete = function() return complete_names(M.list_sessions()) end,
+		complete = function()
+			local saved = vim.tbl_map(function(s) return s.name end, require("servery.saved").list({ closed = true }))
+			return vim.fn.uniq(vim.fn.sort(vim.list_extend(complete_names(M.list_sessions()), saved)))
+		end,
 	})
 
-	vim.api.nvim_create_user_command("SvStop", function(args)
+	create_cmd({ "Sc", "Sclose" }, function(args)
 		local count = args.count ~= 0 and args.count or nil
-		local arg = args.fargs[1]
+		local name = args.fargs[1]
 
-		assert(not (count and arg), "Cannot combine forms `:[N]SvStop` and `:SvStop [server]`")
+		assert(not (count and name), "Cannot combine forms `:[N]Sc` and `:Sc [name]`")
 
-		if count or arg then
-			local session, ambiguous = get_session({ count = count, name = arg, status = "active" })
+		if count then
+			local session = get_session({ count = count, status = "active" })
 			if session then
 				session:stop(args.bang)
-			elseif arg and not ambiguous then
-				utils.notify_error("No such running server found '%s'", arg)
 			end
-		else
+		elseif not name or require("servery.saved").save({ name = name }) then
 			Session.new(M.cwd(), { socket = vim.v.servername }):stop(args.bang)
 		end
-	end, {
-		nargs = "?",
-		count = true,
-		bang = true,
-		complete = function() return complete_names(M.list_sessions("active")) end,
-	})
-
-	vim.api.nvim_create_user_command("SvName", function(args)
-		vim.g.servery_name = args.args ~= "" and args.args or nil
-	end, { nargs = "?" })
-
-	vim.api.nvim_create_user_command(
-		"SvSave",
-		function(args) require("servery.saved").save({ name = args.args ~= "" and args.args or nil }) end,
-		{ nargs = "?" }
-	)
-
-	vim.api.nvim_create_user_command("SvClosed", function()
-		local saved = require("servery.saved")
-		vim.ui.select(saved.list({ closed = true }), {
-			prompt = "Restore Closed Session",
-			format_item = function(item)
-				local pis = #item.pi > 0 and string.format(", %d pi", #item.pi) or ""
-				local when = os.date("%Y-%m-%d %H:%M", item.saved_at)
-				return string.format("%s (%s%s, saved %s)", item.name, vim.fn.fnamemodify(item.cwd, ":~"), pis, when)
-			end,
-		}, function(item)
-			if item then
-				saved.restore(item.name)
-			end
-		end)
-	end, {})
+	end, { nargs = "?", count = true, bang = true })
 end
 
 cfg_defaults = function()
@@ -416,6 +424,9 @@ M.show_ui = function(provider)
 	require("servery.ui." .. provider).select()
 end
 
+-- Several sessions can start in the same dir within a second
+local spawn_count = 0
+
 ---@param dir string
 ---@param extra_args? string[]
 ---@return string
@@ -424,7 +435,14 @@ spawn_nvim = function(dir, extra_args)
 	local stat = vim.uv.fs_stat(dir)
 	assert(stat and stat.type == "directory", string.format("`%s` is not a directory", dir))
 
-	local server_name = vim.fs.basename(dir):sub(1, 5) .. "-" .. os.date("%Y%m%d-%H%M%S") .. ".pipe"
+	spawn_count = spawn_count + 1
+	local server_name = string.format(
+		"%s-%s-%d-%d.pipe",
+		vim.fs.basename(dir):sub(1, 5),
+		os.date("%Y%m%d-%H%M%S"),
+		vim.fn.getpid(),
+		spawn_count
+	)
 	local server_file = vim.fs.joinpath(M.get_cfg().session_dir, server_name)
 	local cmd = vim.list_extend(vim.deepcopy(M.get_cfg().spawn_cmd), { "--headless", "--listen", server_file })
 	vim.list_extend(cmd, extra_args or {})

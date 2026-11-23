@@ -80,8 +80,9 @@ stops a destructive chunk; these rules are the only guard rails.
    Buffer edits bypass disk, so `jj` can't see them. Edit files with the
    write/edit tools, then reload or open.
 6. **Hands off the session lifecycle.** No `:qa`, `:restart`, `:connect`,
-   `:detach`, `:Sv*`, `serverstart`/`serverstop`, and no spawning nvim
-   (beyond `nvim --clean -l rpc.lua`). If no usable session exists, ask.
+   `:detach`, servery's `:S`/`:Sn`/`:So`/`:Sc`, `serverstart`/`serverstop`,
+   and no spawning nvim (beyond `nvim --clean -l rpc.lua`). If no usable
+   session exists, ask.
 7. **Leave no trace.** Don't change options, keymaps, autocmds or globals
    persistently. If a chunk must flip an option, restore it in the same chunk,
    even on failure (see the reload recipe).

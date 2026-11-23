@@ -111,32 +111,6 @@ h.test("restoring a save brings back its tabs and resumes each pi with its sessi
 	h.eq({ "--session /s/one.jsonl", "--session /s/two.jsonl" }, args)
 end)
 
-h.test("saving with no name uses the session's :SvName", function()
-	local other = h.spawn(h.dir("other"))
-	h.remote(other, [[vim.g.servery_name = "named"]])
-
-	saved.save({ socket = other })
-
-	h.eq({ "named" }, names(saved.list()))
-end)
-
-h.test("saving another session with no name and no :SvName errors", function()
-	local other = h.spawn(h.dir("other"))
-
-	saved.save({ socket = other })
-
-	h.eq({}, saved.list())
-	h.eq(1, #h.notes(vim.log.levels.ERROR))
-end)
-
-h.test(":SvSave <name> saves the current session", function()
-	vim.cmd.SvSave("here")
-
-	h.eq({ "here" }, names(saved.list()))
-	h.eq(vim.fn.getcwd(), saved.list()[1].cwd)
-	h.eq("here", vim.g.servery_name)
-end)
-
 h.test("saving again under the same name overwrites the save", function()
 	local first, second = h.dir("first"), h.dir("second")
 	saved.save({ name = "work", socket = h.spawn(first) })
@@ -150,8 +124,33 @@ h.test("sessions are only saved by hand, not when they stop", function()
 	local other = h.spawn(h.dir("other"))
 	h.remote(other, [[vim.g.servery_name = "named"]])
 
-	vim.cmd.SvStop("other")
+	vim.cmd({ cmd = "Sc", count = 1 })
 	h.truthy(h.wait_stopped(other), "session did not stop")
 
 	h.eq({}, saved.list())
+end)
+
+h.test(":So <name> restores the save with that name when it isn't running", function()
+	local dir = h.dir("other")
+	local other = h.spawn(dir)
+	saved.save({ name = "work", socket = other })
+	h.remote(other, "vim.defer_fn(function() vim.cmd('qall!') end, 10)")
+	h.truthy(h.wait_stopped(other), "session did not stop")
+
+	vim.cmd.So("work")
+
+	local connects = h.connects()
+	h.eq(1, #connects)
+	h.truthy(h.wait_running(connects[1].server), "restored session is not running")
+	h.eq("work", h.remote(connects[1].server, "return vim.g.servery_name"))
+end)
+
+h.test(":So <name> switches to the running session rather than restoring its save", function()
+	local other = h.spawn(h.dir("other"))
+	saved.save({ name = "work", socket = other })
+
+	vim.cmd.So("work")
+
+	h.eq({ { server = other, bang = false } }, h.connects())
+	h.eq({}, h.notes(vim.log.levels.ERROR))
 end)

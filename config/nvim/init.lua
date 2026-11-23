@@ -680,7 +680,7 @@ local function servery_pick()
 			elseif item.sv then
 				item.sv:switch()
 			else
-				vim.cmd.Sv(vim.fn.fnameescape(item.path))
+				vim.cmd.Sn(vim.fn.fnameescape(item.path))
 			end
 		end,
 		actions = {
@@ -1221,7 +1221,7 @@ end
 -- servery
 vim.keymap.set("n", "<space>s", servery_pick, { desc = "Switch nvim sessions" })
 vim.keymap.set("n", "<space>S", servery_closed_pick, { desc = "Closed nvim sessions" })
-vim.keymap.set("n", "ZV", "<cmd>1Sv<cr>", { desc = "Go to previous session" })
+vim.keymap.set("n", "ZV", "<cmd>1So<cr>", { desc = "Go to previous session" })
 
 -- snacks picker
 vim.keymap.set("n", "<space>p", function() Snacks.picker.pickers() end, { desc = "Pickers" })

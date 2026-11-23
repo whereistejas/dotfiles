@@ -6,7 +6,7 @@ local title_of = function(socket)
 	return session:title()
 end
 
-h.test("a session's title is its :SvName name", function()
+h.test("a session's title is its saved name", function()
 	local other = h.spawn(h.dir("other"))
 	h.remote(other, [[vim.g.servery_name = "my work"]])
 	h.eq("my work", title_of(other))

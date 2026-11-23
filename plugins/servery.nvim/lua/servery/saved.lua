@@ -41,18 +41,22 @@ local json_file = function(name) return vim.fs.joinpath(saved_dir(), name .. ".j
 ---@return boolean
 local valid_name = function(name) return name ~= "" and not name:find("[/\\]") and not vim.startswith(name, ".") end
 
----@param socket string
----@param name string
-local save_named = function(socket, name)
+---Save the nvim at `socket` (default: this one) under `name`
+---@param opts { name: string, socket: string? }
+---@return boolean saved
+M.save = function(opts)
+	local name = opts.name
+	local socket = opts.socket or vim.v.servername
+
 	if not valid_name(name) then
 		utils.notify_error("Invalid session name '%s'", name)
-		return
+		return false
 	end
 
 	local chan = vim.fn.sockconnect("pipe", socket, { rpc = true })
 	if chan == 0 then
 		utils.notify_error("Could not connect to server at %s", socket)
-		return
+		return false
 	end
 
 	local ok, err = pcall(function()
@@ -81,39 +85,7 @@ local save_named = function(socket, name)
 	else
 		utils.notify_error("Failed to save session '%s': %s", name, err)
 	end
-end
-
----Save the nvim at `socket` (default: this one) under a name, which defaults
----to its `g:servery_name`. When saving this nvim and it has no name, the name
----is asked for.
----@param opts? { name: string?, socket: string? }
-M.save = function(opts)
-	opts = opts or {}
-	local socket = opts.socket or vim.v.servername
-	local name = opts.name
-
-	if not name then
-		local chan = vim.fn.sockconnect("pipe", socket, { rpc = true })
-		if chan == 0 then
-			utils.notify_error("Could not connect to server at %s", socket)
-			return
-		end
-		local current = vim.rpcrequest(chan, "nvim_exec_lua", "return vim.g.servery_name", {})
-		vim.fn.chanclose(chan)
-		name = type(current) == "string" and current ~= "" and current or nil
-	end
-
-	if name then
-		save_named(socket, name)
-	elseif socket == vim.v.servername then
-		vim.ui.input({ prompt = "Save session as: " }, function(input)
-			if input and input ~= "" then
-				save_named(socket, input)
-			end
-		end)
-	else
-		utils.notify_error("Session has no name. Give one with :SvSave <name>")
-	end
+	return ok
 end
 
 ---List saved sessions, newest first

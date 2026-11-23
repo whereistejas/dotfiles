@@ -7,11 +7,11 @@ local modify_file = function()
 	return file
 end
 
-h.test(":SvStop with unsaved changes refuses to close the current session", function()
+h.test(":Sc with unsaved changes refuses to close the current session", function()
 	h.spawn(h.dir("other"))
 	modify_file()
 
-	vim.cmd.SvStop()
+	vim.cmd.Sc()
 
 	h.eq({}, h.connects())
 	h.eq({}, h.state().quits)
@@ -19,63 +19,51 @@ h.test(":SvStop with unsaved changes refuses to close the current session", func
 	h.truthy(h.notes(vim.log.levels.ERROR)[1]:find("unsaved changes", 1, true))
 end)
 
-h.test(":SvStop ignores modified non-file buffers", function()
+h.test(":Sc ignores modified non-file buffers", function()
 	local other = h.spawn(h.dir("other"))
 	vim.cmd("enew")
 	vim.bo.buftype = "nofile"
 	vim.api.nvim_buf_set_lines(0, 0, -1, false, { "scratch" })
 
-	vim.cmd.SvStop()
+	vim.cmd.Sc()
 
 	h.eq({ { server = other, bang = true } }, h.connects())
 end)
 
-h.test(":SvStop! closes the current session despite unsaved changes", function()
+h.test(":Sc! closes the current session despite unsaved changes", function()
 	local other = h.spawn(h.dir("other"))
 	modify_file()
 
-	vim.cmd({ cmd = "SvStop", bang = true })
+	vim.cmd({ cmd = "Sc", bang = true })
 
 	h.eq({ { server = other, bang = true } }, h.connects())
 end)
 
-h.test(":SvStop moves the UI to another running session and stops the current one", function()
+h.test(":Sc moves the UI to another running session and stops the current one", function()
 	local other = h.spawn(h.dir("other"))
 
-	vim.cmd.SvStop()
+	vim.cmd.Sc()
 
 	h.eq({ { server = other, bang = true } }, h.connects())
 	h.eq({}, h.state().quits)
 	h.truthy(h.is_running(other), "the session moved to was stopped")
 end)
 
-h.test(":SvStop quits when no other session is running", function()
-	vim.cmd.SvStop()
+h.test(":Sc quits when no other session is running", function()
+	vim.cmd.Sc()
 
 	h.eq({}, h.connects())
 	h.eq({ "qall!" }, h.state().quits)
 end)
 
-h.test(":SvStop <name> stops that session and leaves the current one alone", function()
-	local other = h.spawn(h.dir("other"))
-	local keep = h.spawn(h.dir("keep"))
-
-	vim.cmd.SvStop("other")
-
-	h.truthy(h.wait_stopped(other), "named session is still running")
-	h.truthy(h.is_running(keep), "unrelated session was stopped")
-	h.eq({}, h.connects())
-	h.eq({}, h.state().quits)
-end)
-
-h.test(":SvStop <name> refuses to stop a session with unsaved changes", function()
+h.test(":[N]Sc refuses to stop a session with unsaved changes", function()
 	local other = h.spawn(h.dir("other"))
 	h.remote(other, [[
 		vim.cmd.edit(vim.fn.fnameescape(vim.fn.getcwd() .. "/file.txt"))
 		vim.api.nvim_buf_set_lines(0, 0, -1, false, { "changed" })
 	]])
 
-	vim.cmd.SvStop("other")
+	vim.cmd({ cmd = "Sc", count = 1 })
 
 	vim.wait(300)
 	h.truthy(h.is_running(other), "session with unsaved changes was stopped")
@@ -83,14 +71,37 @@ h.test(":SvStop <name> refuses to stop a session with unsaved changes", function
 	h.truthy(h.notes(vim.log.levels.WARN)[1]:find("unsaved changes", 1, true))
 end)
 
-h.test(":[N]SvStop stops the Nth other session", function()
+h.test(":[N]Sc stops the Nth other session and returns once it has stopped", function()
 	local other = h.spawn(h.dir("other"))
 
-	vim.cmd({ cmd = "SvStop", count = 1 })
+	vim.cmd({ cmd = "Sc", count = 1 })
 
-	h.truthy(h.wait_stopped(other), "session is still running")
+	h.eq(false, h.is_running(other))
 	h.eq({}, h.connects())
 	h.eq({}, h.state().quits)
+end)
+
+h.test(":Sc <name> saves the current session as <name> and closes it", function()
+	local other = h.spawn(h.dir("other"))
+
+	vim.cmd.Sc("work")
+
+	local saves = require("servery.saved").list()
+	h.eq(1, #saves)
+	h.eq("work", saves[1].name)
+	h.eq(vim.fn.getcwd(), saves[1].cwd)
+	h.eq({ { server = other, bang = true } }, h.connects())
+end)
+
+h.test(":Sc <name> keeps the session open when the save fails", function()
+	h.spawn(h.dir("other"))
+
+	vim.cmd.Sc("a/b")
+
+	h.eq({}, require("servery.saved").list())
+	h.eq({}, h.connects())
+	h.eq({}, h.state().quits)
+	h.eq(1, #h.notes(vim.log.levels.ERROR))
 end)
 
 local find_session = function(socket)
