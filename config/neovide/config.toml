@@ -5,4 +5,4 @@ system-hide-hotkey = false
 
 [font]
 normal = ["Berkeley Mono", "JuliaMono"]
-size = 14
+size = 15
