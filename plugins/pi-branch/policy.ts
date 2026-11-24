@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -38,9 +39,9 @@ export function checkToolCall(
 	if (READ_TOOLS.has(toolName) || ctx.readOnlyTools.has(toolName)) return undefined;
 	if (WRITE_TOOLS.has(toolName)) {
 		const target = typeof input.path === "string" ? input.path : "";
-		return insideRoots(resolvePath(target, ctx.cwd), ctx.writeRoots)
+		return writable(resolvePath(target, ctx.cwd), ctx.writeRoots)
 			? undefined
-			: `writing ${target} is outside the jj repo, so jj can't undo it`;
+			: `writing ${target} is outside every jj repo, so jj can't undo it`;
 	}
 	if (toolName === "bash") return checkBash(String(input.command ?? ""), ctx);
 	return `tool "${toolName}" isn't known to be read-only`;
@@ -76,16 +77,16 @@ export function checkBash(command: string, ctx: PolicyContext): string | undefin
 function checkProgram(program: string, args: string[], cwd: string, roots: string[], allowRemote: boolean): string | undefined {
 	if (REMOTE_SHELLS.has(program)) return `${program} reaches outside this machine or escalates privileges`;
 	if (PATH_WRITERS.has(program)) {
-		const outside = args.filter((a) => !a.startsWith("-")).find((a) => !insideRoots(resolvePath(a, cwd), roots));
-		return outside ? `writes ${outside}, outside the jj repo` : undefined;
+		const outside = args.filter((a) => !a.startsWith("-")).find((a) => !writable(resolvePath(a, cwd), roots));
+		return outside ? `writes ${outside}, outside every jj repo` : undefined;
 	}
 	if (COPIERS.has(program)) {
 		const dest = flagValue(args, ["-t", "--target-directory"]) ?? args.filter((a) => !a.startsWith("-")).at(-1);
-		return dest && !insideRoots(resolvePath(dest, cwd), roots) ? `writes ${dest}, outside the jj repo` : undefined;
+		return dest && !writable(resolvePath(dest, cwd), roots) ? `writes ${dest}, outside every jj repo` : undefined;
 	}
 	if (program === "dd") {
 		const of = args.find((a) => a.startsWith("of="))?.slice(3);
-		return of && !insideRoots(resolvePath(of, cwd), roots) ? `writes ${of}, outside the jj repo` : undefined;
+		return of && !writable(resolvePath(of, cwd), roots) ? `writes ${of}, outside every jj repo` : undefined;
 	}
 	switch (program) {
 		case "rsync":
@@ -220,7 +221,7 @@ function checkRedirects(segment: string, cwd: string, roots: string[]): string |
 	for (const m of segment.matchAll(/\d*>>?\s*(?!&)("[^"]*"|'[^']*'|[^\s;&|]+)/g)) {
 		const target = m[1].replace(/^["']|["']$/g, "");
 		if (target === "/dev/null" || target === "/dev/stdout" || target === "/dev/stderr") continue;
-		if (!insideRoots(resolvePath(target, cwd), roots)) return `redirects into ${target}, outside the jj repo`;
+		if (!writable(resolvePath(target, cwd), roots)) return `redirects into ${target}, outside every jj repo`;
 	}
 	return undefined;
 }
@@ -260,6 +261,15 @@ export function resolvePath(p: string, cwd: string): string {
 	return path.resolve(cwd, expanded);
 }
 
-export function insideRoots(abs: string, roots: string[]): boolean {
-	return roots.some((r) => abs === r || abs.startsWith(r.endsWith("/") ? r : `${r}/`));
+/** Whether a worker may write `abs`: inside `roots` or any jj working copy, where jj can undo it, but never jj's own store. */
+export function writable(abs: string, roots: string[]): boolean {
+	if (abs.split(path.sep).includes(".jj")) return false;
+	return roots.some((r) => abs === r || abs.startsWith(r.endsWith("/") ? r : `${r}/`)) || inJjWorkingCopy(abs);
+}
+
+function inJjWorkingCopy(abs: string): boolean {
+	for (let dir = abs; ; dir = path.dirname(dir)) {
+		if (fs.existsSync(path.join(dir, ".jj"))) return true;
+		if (dir === path.dirname(dir)) return false;
+	}
 }

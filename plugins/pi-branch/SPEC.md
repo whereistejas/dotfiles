@@ -89,8 +89,9 @@ starts, so every delegated session is a TUI the user can join.
 - **Permission policy.** It's enforced by a `tool_call` hook, not only by the
   prompt, and blocked calls return a reason the worker can report:
   - **Reads**: allowed anywhere (files, `jj log/diff/show`, read-only CLI verbs).
-  - **Local writes**: allowed only inside the jj repo's working copy, where `jj`
-    can undo them (`jj op log`/`jj undo`). Writes outside the repo are blocked.
+  - **Local writes**: allowed only inside a jj working copy, the branch's own or any other, where
+    `jj` can undo them (`jj op log`/`jj undo`), and in the temporary folders. Writes elsewhere, and
+    any write into a `.jj` store, are blocked.
   - **Remote writes**: blocked unless the branch was started with `remote: true`
     (the default for a fresh branch; `remote: false` overrides it), which allows `git push`/`jj git push` (force included) and GitLab/GitHub CLI
     writes, and nothing else remote. `subagents: true` drops the "no subagents"
