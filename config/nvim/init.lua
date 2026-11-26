@@ -1172,6 +1172,10 @@ vim.env.VISUAL = vim.fs.joinpath(
 	"nvim-wait"
 )
 
+-- :terminal drops kitty graphics, but pi sees the Ghostty variables leak through
+-- and reserves rows for images that never draw. Make it fall back to text.
+vim.env.PI_IMAGE_PROTOCOL = "none"
+
 -- Terminal — <S-Esc> leaves terminal mode (<Esc> still reaches the program).
 vim.keymap.set("t", "<S-Esc>", "<C-\\><C-n>", { desc = "Exit terminal mode" })
 
