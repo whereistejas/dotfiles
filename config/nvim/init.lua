@@ -400,6 +400,53 @@ local function files_first_key(item)
 	return item.files_first_key
 end
 
+-- <space>t / <space>o: <c-t> narrows to one symbol kind and <c-y> to a path.
+-- Each replaces only its own term in the filter, so the two combine. Both turn
+-- live search off, so the filter applies to the symbols already found.
+local function symbol_filter(picker, field, value)
+	local terms = (" " .. picker.input.filter.pattern):gsub(" " .. field .. ":%S*", "")
+	if value then terms = terms .. " " .. field .. ":" .. value end
+	picker.opts.live = false
+	picker.input:set(vim.trim(terms))
+	picker:focus("input")
+end
+
+local function symbol_kind(picker)
+	local kinds, seen = {}, {}
+	for _, item in ipairs(picker.finder.items) do
+		if item.kind and not seen[item.kind] then
+			seen[item.kind] = true
+			kinds[#kinds + 1] = item.kind
+		end
+	end
+	table.sort(kinds)
+
+	vim.ui.select(kinds, { prompt = "Symbol kind" }, function(kind)
+		if kind then return symbol_filter(picker, "kind", "^" .. kind .. "$") end
+		picker:focus("input")
+	end)
+end
+
+-- An empty path drops the path filter.
+local function symbol_path(picker)
+	vim.ui.input({ prompt = "Path: " }, function(path)
+		if path == nil then return picker:focus("input") end
+		symbol_filter(picker, "file", path ~= "" and "'" .. path or nil)
+	end)
+end
+
+local symbol_picker = {
+	actions = { symbol_kind = symbol_kind, symbol_path = symbol_path },
+	win = {
+		input = {
+			keys = {
+				["<c-t>"] = { "symbol_kind", mode = { "n", "i" } },
+				["<c-y>"] = { "symbol_path", mode = { "n", "i" } },
+			},
+		},
+	},
+}
+
 -- snacks (picker + explorer + image)
 -- Guarded: snacks.nvim throws "already setup" on a second setup() call, which
 -- would abort `:source $MYVIMRC`.
@@ -428,12 +475,13 @@ if not vim.g.snacks_did_setup then
 					sort = function(a, b) return files_first_key(a) < files_first_key(b) end,
 					matcher = { sort_empty = true },
 				},
-				lsp_workspace_symbols = {
+				lsp_symbols = symbol_picker,
+				lsp_workspace_symbols = vim.tbl_extend("force", symbol_picker, {
 					sort = function(a, b)
 						if a.file ~= b.file then return a.file < b.file end
 						return a.pos[1] < b.pos[1]
 					end,
-				},
+				}),
 			},
 		},
 		explorer = { enabled = true },
