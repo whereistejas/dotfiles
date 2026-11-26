@@ -85,7 +85,8 @@ local function bookmark_items(opts)
 	for _, node in ipairs(nodes) do
 		local base = fork_base(node.rev, graph, by_rev)
 		node.base = base == TRUNK and "trunk()" or base and base.rev
-		local parent = base == TRUNK and trunk or base
+		local parent = base
+		if base == TRUNK then parent = trunk end
 		if parent then
 			table.insert(parent.children, node)
 		elseif node ~= trunk then

@@ -104,6 +104,28 @@ h.test("a branch on a remote shares its local bookmark's entry, starred when out
 	h.eq({ "b1", "b2" }, descriptions(dir, by_label(items)["b*"].preview))
 end)
 
+h.test("stacks are roots of their own when no bookmark points at trunk", function()
+	local dir = stacks()
+	local remote = vim.fs.joinpath(vim.fs.dirname(dir), "remote.git")
+	vim.system({ "git", "init", "--bare", "-q", remote }):wait()
+	h.jj(dir, { "git", "remote", "add", "origin", remote })
+	h.jj(dir, { "bookmark", "track", "main", "--remote=origin" })
+	h.jj(dir, { "git", "push", "-b", "main" })
+	h.jj(dir, { "config", "set", "--repo", 'revset-aliases."trunk()"', "main@origin" })
+	h.jj(dir, { "new", "main", "-m", "m2" })
+	h.jj(dir, { "bookmark", "set", "main", "-r", "@" })
+	local nvim = h.nvim(dir)
+
+	local items = h.lua(nvim, tree, { dir })
+
+	h.eq({
+		{ "a", "" },
+		{ "a-top", "a" },
+		{ "b", "" },
+		{ "main*", "" },
+	}, vim.tbl_map(function(i) return { i.label, i.parent } end, items))
+end)
+
 -- A glab on PATH that records its arguments and lists one open MR, for a.
 local function fake_glab(nvim, dir)
 	local bin = vim.fs.joinpath(vim.fs.dirname(dir), "fake-bin")
