@@ -236,15 +236,13 @@ impl<H: Host> Daemon<H> {
         doomed.push(*id);
 
         for id in doomed {
-            let actor = self
-                .actors
-                .remove(&id)
-                .expect("descendants are registered actors");
+            let actor = &self.actors[&id];
             self.host.stop(actor.nvim())?;
             match actor.place() {
                 Place::Borrowed(_) => {}
                 Place::Owned(workspace) => self.host.remove_workspace(workspace)?,
             }
+            self.actors.remove(&id);
             self.messages.retain(|tracked| *tracked.envelope.to() != id);
         }
 
@@ -263,19 +261,22 @@ impl<H: Host> Daemon<H> {
             nvim,
         } = hello;
 
-        self.actors
-            .entry(id)
-            .or_insert_with(|| {
-                Actor::new(
-                    id,
-                    name,
-                    session,
-                    Place::Borrowed(cwd),
-                    nvim,
-                    Supervision::Free,
-                )
-            })
-            .connect();
+        if !self.actors.contains_key(&id) {
+            let free = self.free_name(name);
+            if let Some(renamed) = &free.renamed {
+                self.host.push(&id, DaemonLine::Renamed(renamed.clone()));
+            }
+            let actor = Actor::new(
+                id,
+                free.name,
+                session,
+                Place::Borrowed(cwd),
+                nvim,
+                Supervision::Free,
+            );
+            self.actors.insert(id, actor);
+        }
+        self.actor_mut(&id).connect();
 
         let supervision = self.told(&id);
         self.host.push(&id, DaemonLine::Supervision(supervision));
@@ -360,6 +361,26 @@ impl<H: Host> Daemon<H> {
         found
             .map(|actor| *actor.id())
             .ok_or_else(|| Refusal::NoSuchActor(target.clone()))
+    }
+
+    /// `name` if no actor has it, else the first of `name-2`, `name-3`, … that none has.
+    fn free_name(&self, name: Name) -> FreeName {
+        let taken = |name: &Name| self.actors.values().any(|actor| actor.name() == name);
+        if !taken(&name) {
+            return FreeName {
+                name,
+                renamed: None,
+            };
+        }
+
+        let numbered = (2..)
+            .map(|n| name.numbered(n))
+            .find(|numbered| !taken(numbered))
+            .expect("finitely many actors leave a number free");
+        FreeName {
+            name: numbered.clone(),
+            renamed: Some(numbered),
+        }
     }
 
     fn actor_mut(&mut self, id: &ActorId) -> &mut Actor {
@@ -482,6 +503,12 @@ impl<H: Host> Daemon<H> {
     }
 }
 
+struct FreeName {
+    name: Name,
+    /// Set when the name differs from the one asked for.
+    renamed: Option<Name>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     NoSuchActor(Target),
@@ -536,7 +563,7 @@ impl From<HostError> for Refusal {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
 
@@ -1585,11 +1612,11 @@ mod tests {
         let closed = daemon.from_user(UserCommand::Close(Target::Id(orc)));
 
         assert!(matches!(closed, Err(Refusal::Host(_))), "{closed:?}");
-        let left: Vec<ActorId> = listed(&mut daemon)
+        let left: BTreeSet<ActorId> = listed(&mut daemon)
             .iter()
             .map(|actor| *actor.id())
             .collect();
-        assert_eq!(left, [orc, middle]);
+        assert_eq!(left, BTreeSet::from([orc, middle]));
         assert!(find(&mut daemon, &leaf).is_none());
     }
 

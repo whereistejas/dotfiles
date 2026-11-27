@@ -74,7 +74,7 @@ impl FromStr for Name {
 impl Name {
     /// The name with `-n` appended, for the nth actor that asked for it: `orc` → `orc-2`.
     pub fn numbered(&self, n: usize) -> Name {
-        todo!()
+        Name(format!("{}-{n}", self.0))
     }
 }
 
