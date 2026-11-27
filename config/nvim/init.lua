@@ -489,6 +489,8 @@ if not vim.g.snacks_did_setup then
 			},
 		},
 		explorer = { enabled = true },
+		-- Highlight LSP references to the word under the cursor.
+		words = { enabled = true },
 		-- Inline images / mermaid diagrams via the kitty graphics protocol.
 		-- Mermaid fences need `mmdc` (npm: @mermaid-js/mermaid-cli).
 		image = {
