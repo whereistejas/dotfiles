@@ -56,7 +56,8 @@ pub enum PiLine {
 #[serde(rename_all = "snake_case")]
 pub enum DaemonLine {
     Deliver(Envelope),
-    /// The actor was adopted or freed. Its policy hook follows this from its next tool call.
+    /// On connect, and whenever the actor's parent or effective caps change. The caps are the
+    /// effective ones; the policy hook follows them from the next tool call.
     Supervision(Supervision),
     Response(Response),
 }

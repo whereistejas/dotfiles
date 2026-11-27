@@ -578,6 +578,129 @@ mod tests {
         }
     }
 
+    fn last_supervision(daemon: &Daemon<FakeHost>, id: &ActorId) -> Supervision {
+        daemon
+            .host()
+            .supervisions_to(id)
+            .pop()
+            .expect("a connected pi has been told its supervision")
+    }
+
+    #[test]
+    fn a_goblin_works_under_only_the_caps_all_its_ancestors_have() {
+        let mut daemon = new_daemon();
+        let other_orc = orc(&mut daemon, 2);
+        let orc = orc(&mut daemon, 1);
+        let middle = connected(
+            &mut daemon,
+            &orc,
+            "middle",
+            repo(),
+            Caps {
+                force_push: true,
+                subagents: true,
+                ..Caps::default()
+            },
+        );
+        let leaf = connected(&mut daemon, &middle, "leaf", repo(), with_force_push());
+        let narrow = goblin(&mut daemon, &orc, "narrow");
+
+        let under_middle = |caps| Supervision::Supervised {
+            parent: middle,
+            caps,
+        };
+        assert_eq!(
+            last_supervision(&daemon, &leaf),
+            under_middle(with_force_push())
+        );
+
+        let steps = [
+            (
+                "a goblin without force-push adopts its parent",
+                narrow,
+                ActorCommand::Adopt {
+                    actor: Target::Id(middle),
+                    caps: with_subagents(),
+                },
+                Caps::default(),
+            ),
+            (
+                "its parent frees itself",
+                middle,
+                ActorCommand::Free(Target::Id(middle)),
+                with_force_push(),
+            ),
+            (
+                "the narrow goblin adopts its parent again",
+                narrow,
+                ActorCommand::Adopt {
+                    actor: Target::Id(middle),
+                    caps: with_subagents(),
+                },
+                Caps::default(),
+            ),
+            (
+                "a root adopts its parent",
+                other_orc,
+                ActorCommand::Adopt {
+                    actor: Target::Id(middle),
+                    caps: with_subagents(),
+                },
+                with_force_push(),
+            ),
+        ];
+
+        for (step, by, command, effective) in steps {
+            daemon.from_actor(&by, command).expect("the step succeeds");
+            assert_eq!(
+                (step, last_supervision(&daemon, &leaf)),
+                (step, under_middle(effective))
+            );
+        }
+    }
+
+    #[test]
+    fn a_goblin_grants_only_caps_its_ancestors_let_it_have() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let high = connected(
+            &mut daemon,
+            &orc,
+            "high",
+            repo(),
+            Caps {
+                force_push: true,
+                subagents: true,
+                ..Caps::default()
+            },
+        );
+        let low = connected(
+            &mut daemon,
+            &high,
+            "low",
+            repo(),
+            Caps {
+                force_push: true,
+                subagents: true,
+                ..Caps::default()
+            },
+        );
+        let narrow = goblin(&mut daemon, &orc, "narrow");
+        daemon
+            .from_actor(
+                &narrow,
+                ActorCommand::Adopt {
+                    actor: Target::Id(high),
+                    caps: with_subagents(),
+                },
+            )
+            .expect("the adopt succeeds");
+
+        let granted = try_spawn(&mut daemon, &low, "child", repo(), with_force_push());
+
+        assert_eq!(granted, Err(Refusal::CapsExceeded));
+    }
+
     #[test]
     fn the_task_reaches_a_goblin_after_its_supervision_once_it_connects() {
         let mut daemon = new_daemon();

@@ -14,6 +14,7 @@
 //!   Place::Owned         Place::Borrowed
 //! ```
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::path::PathBuf;
@@ -307,6 +308,10 @@ pub enum Supervision {
 
 /// What a supervised actor may do beyond the base policy, which allows committing, pushing and
 /// MR writes, and writing only inside jj working copies and temporary folders.
+///
+/// A root has every cap. A goblin works under its own caps [`within`](Caps::within) its parent's
+/// effective caps, so caps only narrow down the tree; the stored caps stay as granted, and apply
+/// again once the goblin's ancestors allow them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Caps {
     pub force_push: bool,
@@ -321,6 +326,11 @@ impl Caps {
     pub fn covers(&self, granted: &Caps) -> bool {
         todo!()
     }
+
+    /// These caps, narrowed to what `limit` allows too.
+    pub fn within(&self, limit: &Caps) -> Caps {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -328,7 +338,7 @@ impl Caps {
 pub enum Tools {
     #[default]
     All,
-    Only(Vec<String>),
+    Only(BTreeSet<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -399,16 +409,66 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn a_goblin_grants_only_caps_it_has() {
-        let only =
-            |tools: &[&str]| Tools::Only(tools.iter().map(|&tool| tool.to_owned()).collect());
-        let caps = |force_push, subagents, tools| Caps {
+    fn only(tools: &[&str]) -> Tools {
+        Tools::Only(tools.iter().map(|&tool| tool.to_owned()).collect())
+    }
+
+    fn caps(force_push: bool, subagents: bool, tools: Tools) -> Caps {
+        Caps {
             force_push,
             subagents,
             tools,
-        };
+        }
+    }
 
+    #[test]
+    fn caps_within_a_limit_keep_only_what_both_allow() {
+        let cases = [
+            (
+                "flags the limit lacks",
+                caps(true, true, Tools::All),
+                caps(false, true, Tools::All),
+                caps(false, true, Tools::All),
+            ),
+            (
+                "flags it lacks itself",
+                caps(false, false, Tools::All),
+                caps(true, true, Tools::All),
+                caps(false, false, Tools::All),
+            ),
+            (
+                "all tools within a few",
+                caps(false, false, Tools::All),
+                caps(false, false, only(&["read"])),
+                caps(false, false, only(&["read"])),
+            ),
+            (
+                "a few tools within all",
+                caps(false, false, only(&["read"])),
+                caps(false, false, Tools::All),
+                caps(false, false, only(&["read"])),
+            ),
+            (
+                "the tools both allow",
+                caps(false, false, only(&["read", "bash"])),
+                caps(false, false, only(&["bash", "edit"])),
+                caps(false, false, only(&["bash"])),
+            ),
+            (
+                "no tools in common",
+                caps(false, false, only(&["read"])),
+                caps(false, false, only(&["bash"])),
+                caps(false, false, only(&[])),
+            ),
+        ];
+
+        for (case, own, limit, expected) in cases {
+            assert_eq!((case, own.within(&limit)), (case, expected));
+        }
+    }
+
+    #[test]
+    fn a_goblin_grants_only_caps_it_has() {
         let cases = [
             (
                 "nothing from nothing",
