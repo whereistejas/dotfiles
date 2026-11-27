@@ -1,8 +1,9 @@
 //! The lines on `dnd.sock`, one JSON value each once a serialiser is chosen.
 //!
-//! The first line on a connection is an [`Opening`]. A CLI or servery sends one command as
-//! [`Opening::Command`] and reads one [`Response`]. A pi says [`Opening::Pi`] and keeps the
-//! connection open: it sends [`PiLine`]s, and the daemon pushes [`DaemonLine`]s, delivering
+//! The first line on a connection is an [`Opening`]. The CLI or servery sends one command for the
+//! user as [`Opening::Command`] and reads one [`Response`]. A pi says [`Opening::Pi`] and keeps the
+//! connection open; its commands come from the actor that said hello, so an actor can't pass itself
+//! off as the user or another actor: it sends [`PiLine`]s, and the daemon pushes [`DaemonLine`]s, delivering
 //! messages and changes to its supervision.
 //!
 //! ```text
@@ -19,12 +20,12 @@ use std::path::PathBuf;
 
 use crate::actor::{Actor, ActorId, NvimServer, SessionFile, Supervision};
 use crate::command::Command;
-use crate::message::{Author, Envelope, MessageId, Outcome};
+use crate::message::{Envelope, MessageId, Outcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opening {
     Pi(Hello),
-    Command { from: Author, command: Command },
+    Command(Command),
 }
 
 /// Who a pi is. A pi that `dnd` didn't start registers as a free actor in a borrowed folder.
@@ -36,7 +37,7 @@ pub struct Hello {
     pub nvim: NvimServer,
 }
 
-/// Every later line from a pi. Its commands come from the actor that said hello.
+/// Every later line from a pi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PiLine {
     Accepted(MessageId),

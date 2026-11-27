@@ -1,20 +1,23 @@
 //! The messages the daemon routes between actors and the user.
 //!
-//! A sender writes an [`Outgoing`]: text for one actor, and what to do with it if that actor is
-//! busy ([`WhenBusy`]). The daemon [addresses](Outgoing::address) it into an [`Envelope`], picking
-//! the [`Body`] from the sender's relation to the recipient: from its parent or the user it's
-//! [`Body::Input`], from anyone else a [`Body::Request`] that is owed one [`Body::Reply`]. The
-//! daemon writes the rest itself: a [`Body::Report`] to the parent at every settle of a supervised
-//! actor, [`Body::Down`] when one dies, and [`Body::Notice`]s.
+//! Every [`Envelope`] is made by one of its constructors, each of which applies one rule of the
+//! protocol:
+//!
+//! - [`Envelope::address`] turns an [`Outgoing`] into [`Body::Input`] when it comes from the
+//!   recipient's parent or the user, and into [`Body::Request`] when it comes from anyone else.
+//! - [`Envelope::reply_to`] answers a request, and only a request, so messages can't make two
+//!   actors answer each other forever.
+//! - [`Envelope::report`] and [`Envelope::down`] go to a supervised actor's parent; a free actor
+//!   has nobody to tell.
+//! - [`Envelope::notice`] tells an actor it was freed or adopted.
 //!
 //! ```text
-//!   Outgoing ──address──▶ Envelope { Input | Request }
-//!                                        │
-//!   settle ──▶ Report to the parent      └──▶ Reply { re } at the next settle
+//!   Outgoing ──address──▶ Input | Request ──reply_to──▶ Reply { re }
+//!   settle ───report────▶ Report to the parent
+//!   death ────down──────▶ Down to the parent
 //! ```
 //!
-//! [`Tracked`] pairs an envelope with its [`Delivery`] state. Only a request gets an answer, so
-//! messages can't make two actors answer each other forever.
+//! [`Tracked`] pairs an envelope with its [`Delivery`] state.
 
 use std::time::SystemTime;
 
@@ -54,40 +57,12 @@ impl From<Author> for Sender {
     }
 }
 
+/// Text for one actor, before the daemon knows what kind of message it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outgoing {
     pub id: MessageId,
-    pub to: ActorId,
     pub text: String,
     pub when_busy: WhenBusy,
-}
-
-impl Outgoing {
-    /// `recipient` is the actor `to` names.
-    pub fn address(self, from: Author, recipient: &Actor, at: SystemTime) -> Envelope {
-        let Self {
-            id,
-            to,
-            text,
-            when_busy,
-        } = self;
-
-        let body = match &from {
-            Author::User => Body::Input { text, when_busy },
-            Author::Actor(sender) if recipient.is_supervised_by(sender) => {
-                Body::Input { text, when_busy }
-            }
-            Author::Actor(_) => Body::Request { text, when_busy },
-        };
-
-        Envelope {
-            id,
-            from: from.into(),
-            to,
-            body,
-            at,
-        }
-    }
 }
 
 /// How a message reaches an actor that is in the middle of a run.
@@ -102,11 +77,105 @@ pub enum WhenBusy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Envelope {
-    pub id: MessageId,
-    pub from: Sender,
-    pub to: ActorId,
-    pub body: Body,
-    pub at: SystemTime,
+    id: MessageId,
+    from: Sender,
+    to: ActorId,
+    body: Body,
+    at: SystemTime,
+}
+
+impl Envelope {
+    pub fn address(outgoing: Outgoing, from: Author, to: &Actor, at: SystemTime) -> Self {
+        let Outgoing {
+            id,
+            text,
+            when_busy,
+        } = outgoing;
+
+        let body = match &from {
+            Author::User => Body::Input { text, when_busy },
+            Author::Actor(sender) if to.parent() == Some(sender) => Body::Input { text, when_busy },
+            Author::Actor(_) => Body::Request { text, when_busy },
+        };
+
+        Self {
+            id,
+            from: from.into(),
+            to: to.id().clone(),
+            body,
+            at,
+        }
+    }
+
+    /// `None` unless this is a request: nothing else gets an answer.
+    pub fn reply_to(&self, id: MessageId, outcome: Outcome, at: SystemTime) -> Option<Self> {
+        let to = match (&self.body, &self.from) {
+            (Body::Request { .. }, Sender::Actor(requester)) => requester.clone(),
+            (Body::Request { .. }, Sender::User | Sender::Daemon) => return None,
+            (
+                Body::Input { .. }
+                | Body::Reply { .. }
+                | Body::Report(_)
+                | Body::Down { .. }
+                | Body::Notice(_),
+                _,
+            ) => return None,
+        };
+
+        let body = Body::Reply {
+            re: self.id.clone(),
+            outcome,
+        };
+        Some(Self {
+            id,
+            from: Sender::Actor(self.to.clone()),
+            to,
+            body,
+            at,
+        })
+    }
+
+    /// `None` for a free actor.
+    pub fn report(id: MessageId, from: &Actor, outcome: Outcome, at: SystemTime) -> Option<Self> {
+        let parent = from.parent()?.clone();
+        Some(Self {
+            id,
+            from: Sender::Actor(from.id().clone()),
+            to: parent,
+            body: Body::Report(outcome),
+            at,
+        })
+    }
+
+    /// `None` for a free actor.
+    pub fn down(id: MessageId, dead: &Actor, exit: Exit, at: SystemTime) -> Option<Self> {
+        let parent = dead.parent()?.clone();
+        let body = Body::Down {
+            actor: dead.id().clone(),
+            exit,
+        };
+        Some(Self {
+            id,
+            from: Sender::Daemon,
+            to: parent,
+            body,
+            at,
+        })
+    }
+
+    pub fn notice(id: MessageId, to: &Actor, notice: Notice, at: SystemTime) -> Self {
+        Self {
+            id,
+            from: Sender::Daemon,
+            to: to.id().clone(),
+            body: Body::Notice(notice),
+            at,
+        }
+    }
+
+    pub fn body(&self) -> &Body {
+        &self.body
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,19 +203,6 @@ pub enum Body {
     },
     /// Shown without starting a turn.
     Notice(Notice),
-}
-
-impl Body {
-    pub fn owes_reply(&self) -> bool {
-        match self {
-            Self::Request { .. } => true,
-            Self::Input { .. }
-            | Self::Reply { .. }
-            | Self::Report(_)
-            | Self::Down { .. }
-            | Self::Notice(_) => false,
-        }
-    }
 }
 
 /// How a run settled.
@@ -189,38 +245,49 @@ mod tests {
     use std::path::PathBuf;
     use std::time::SystemTime;
 
-    use crate::actor::{
-        Actor, ActorId, Caps, Name, NvimServer, Place, SessionFile, Status, Supervision,
-    };
+    use crate::actor::{Actor, ActorId, Caps, NvimServer, Place, SessionFile, Supervision};
 
-    use super::{Author, Body, MessageId, Outgoing, WhenBusy};
+    use super::{Author, Body, Envelope, MessageId, Outcome, Outgoing, WhenBusy};
+
+    fn actor(id: &str, supervision: Supervision) -> Actor {
+        Actor::new(
+            ActorId::new(id),
+            id.parse().expect("test names have no whitespace"),
+            SessionFile::try_from(PathBuf::from(format!("/sessions/{id}.jsonl")))
+                .expect("test session files are absolute .jsonl paths"),
+            Place::Borrowed(PathBuf::from("/repo")),
+            NvimServer {
+                socket: PathBuf::from(format!("/run/{id}.pipe")),
+            },
+            supervision,
+        )
+    }
 
     fn goblin_of(parent: &str) -> Actor {
-        Actor {
-            id: ActorId::new("goblin"),
-            name: Name::new("goblin-75-loan-variants"),
-            session: SessionFile::new("/sessions/goblin.jsonl"),
-            place: Place::Borrowed(PathBuf::from("/repo")),
-            nvim: NvimServer {
-                socket: PathBuf::from("/run/goblin.pipe"),
-            },
-            supervision: Supervision::Supervised {
+        actor(
+            "goblin",
+            Supervision::Supervised {
                 parent: ActorId::new(parent),
                 caps: Caps::default(),
             },
-            status: Status::Idle,
+        )
+    }
+
+    fn outgoing() -> Outgoing {
+        Outgoing {
+            id: MessageId::new("m1"),
+            text: "skip the tests".to_owned(),
+            when_busy: WhenBusy::Steer,
         }
+    }
+
+    fn cancelled() -> Outcome {
+        Outcome::Cancelled { partial: None }
     }
 
     #[test]
     fn the_relation_to_the_recipient_picks_the_body() {
-        let recipient = goblin_of("orc");
-        let outgoing = Outgoing {
-            id: MessageId::new("m1"),
-            to: recipient.id.clone(),
-            text: "skip the tests".to_owned(),
-            when_busy: WhenBusy::Steer,
-        };
+        let goblin = goblin_of("orc");
         let input = Body::Input {
             text: "skip the tests".to_owned(),
             when_busy: WhenBusy::Steer,
@@ -238,10 +305,45 @@ mod tests {
 
         for (from, expected) in cases {
             let envelope =
-                outgoing
-                    .clone()
-                    .address(from.clone(), &recipient, SystemTime::UNIX_EPOCH);
-            assert_eq!((&from, &envelope.body), (&from, expected));
+                Envelope::address(outgoing(), from.clone(), &goblin, SystemTime::UNIX_EPOCH);
+            assert_eq!((&from, envelope.body()), (&from, expected));
+        }
+    }
+
+    #[test]
+    fn only_a_request_gets_a_reply() {
+        let goblin = goblin_of("orc");
+
+        let cases = [(ActorId::new("orc"), false), (ActorId::new("peer"), true)];
+
+        for (from, replied) in cases {
+            let envelope = Envelope::address(
+                outgoing(),
+                Author::Actor(from.clone()),
+                &goblin,
+                SystemTime::UNIX_EPOCH,
+            );
+            let reply =
+                envelope.reply_to(MessageId::new("r1"), cancelled(), SystemTime::UNIX_EPOCH);
+            assert_eq!((&from, reply.is_some()), (&from, replied));
+        }
+    }
+
+    #[test]
+    fn only_a_supervised_actor_reports() {
+        let cases = [
+            (goblin_of("orc"), true),
+            (actor("orc", Supervision::Free), false),
+        ];
+
+        for (from, reported) in cases {
+            let report = Envelope::report(
+                MessageId::new("r1"),
+                &from,
+                cancelled(),
+                SystemTime::UNIX_EPOCH,
+            );
+            assert_eq!((from.id(), report.is_some()), (from.id(), reported));
         }
     }
 }

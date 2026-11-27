@@ -14,7 +14,10 @@
 //!   Place::Owned         Place::Borrowed
 //! ```
 
-use std::path::{Path, PathBuf};
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
+use std::path::PathBuf;
+use std::str::FromStr;
 
 /// A pi session id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -27,40 +30,138 @@ impl ActorId {
 }
 
 /// What the user and other actors call an actor, e.g. `goblin-75-loan-variants`. pi shows it as
-/// the session name.
+/// the session name. It has no whitespace, so it reads as one word on a command line and in a
+/// message tag.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Name(String);
 
-impl Name {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self(name.into())
+impl FromStr for Name {
+    type Err = NameError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        if name.is_empty() {
+            return Err(NameError::Empty);
+        }
+        if name.chars().any(char::is_whitespace) {
+            return Err(NameError::Whitespace);
+        }
+
+        Ok(Self(name.to_owned()))
     }
 }
 
-/// A pi session's JSONL file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameError {
+    Empty,
+    Whitespace,
+}
+
+impl Display for NameError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("a name can't be empty"),
+            Self::Whitespace => f.write_str("a name can't contain whitespace"),
+        }
+    }
+}
+
+impl Error for NameError {}
+
+/// A pi session's JSONL file, by its absolute path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionFile(PathBuf);
 
-impl SessionFile {
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self(path.into())
+impl TryFrom<PathBuf> for SessionFile {
+    type Error = SessionFileError;
+
+    fn try_from(path: PathBuf) -> Result<Self, Self::Error> {
+        if !path.is_absolute() {
+            return Err(SessionFileError::Relative(path));
+        }
+        if path
+            .extension()
+            .is_none_or(|extension| extension != "jsonl")
+        {
+            return Err(SessionFileError::NotJsonl(path));
+        }
+
+        Ok(Self(path))
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionFileError {
+    Relative(PathBuf),
+    NotJsonl(PathBuf),
+}
+
+impl Display for SessionFileError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Relative(path) => {
+                write!(f, "session file {} isn't an absolute path", path.display())
+            }
+            Self::NotJsonl(path) => {
+                write!(f, "session file {} isn't a .jsonl file", path.display())
+            }
+        }
+    }
+}
+
+impl Error for SessionFileError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Actor {
-    pub id: ActorId,
-    pub name: Name,
-    pub session: SessionFile,
-    pub place: Place,
-    pub nvim: NvimServer,
-    pub supervision: Supervision,
-    pub status: Status,
+    id: ActorId,
+    name: Name,
+    session: SessionFile,
+    place: Place,
+    nvim: NvimServer,
+    supervision: Supervision,
+    status: Status,
 }
 
 impl Actor {
-    pub fn is_supervised_by(&self, id: &ActorId) -> bool {
-        self.supervision.parent() == Some(id)
+    /// A new actor is starting until its pi connects.
+    pub fn new(
+        id: ActorId,
+        name: Name,
+        session: SessionFile,
+        place: Place,
+        nvim: NvimServer,
+        supervision: Supervision,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            session,
+            place,
+            nvim,
+            supervision,
+            status: Status::Starting,
+        }
+    }
+
+    pub fn id(&self) -> &ActorId {
+        &self.id
+    }
+
+    /// `None` for a free actor.
+    pub fn parent(&self) -> Option<&ActorId> {
+        match &self.supervision {
+            Supervision::Free => None,
+            Supervision::Supervised { parent, .. } => Some(parent),
+        }
+    }
+}
+
+impl Actor {
+    pub fn free(&mut self) {
+        self.supervision = Supervision::Free;
+    }
+
+    pub fn adopt(&mut self, parent: ActorId, caps: Caps) {
+        self.supervision = Supervision::Supervised { parent, caps };
     }
 }
 
@@ -72,15 +173,6 @@ pub enum Place {
     Borrowed(PathBuf),
     /// A jj workspace made for the actor. Closing the actor removes it.
     Owned(Workspace),
-}
-
-impl Place {
-    pub fn cwd(&self) -> &Path {
-        match self {
-            Self::Borrowed(dir) => dir,
-            Self::Owned(workspace) => &workspace.dir,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,23 +194,6 @@ pub enum Supervision {
     Free,
     /// Reports to `parent` at every settle and works under `caps`.
     Supervised { parent: ActorId, caps: Caps },
-}
-
-impl Supervision {
-    pub fn parent(&self) -> Option<&ActorId> {
-        match self {
-            Self::Free => None,
-            Self::Supervised { parent, .. } => Some(parent),
-        }
-    }
-
-    /// The restrictions on the actor's tool calls; `None` means it may do anything.
-    pub fn caps(&self) -> Option<&Caps> {
-        match self {
-            Self::Free => None,
-            Self::Supervised { caps, .. } => Some(caps),
-        }
-    }
 }
 
 /// What a supervised actor may do beyond the base policy, which allows committing, pushing and

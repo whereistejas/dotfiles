@@ -2,11 +2,14 @@
 //!
 //! [`Spawn`] makes a new actor from a [`Context`] (a fork pi wrote, or nothing) in a [`Folder`]
 //! (borrowed, or a new jj workspace), under a [`Supervision`]. [`Command::Background`] is `/bg`:
-//! the fork becomes a free actor and the caller its goblin. The rest act on existing actors:
-//! [`Command::Resume`] restarts a dead one without touching its edge, while [`Command::Adopt`] and
-//! [`Command::Free`] change only the edge.
+//! the fork becomes a free actor and the caller its goblin. The rest act on existing actors, each
+//! named by a [`Target`]: [`Command::Resume`] restarts a dead one without touching its edge, while
+//! [`Command::Adopt`] and [`Command::Free`] change only the edge.
 
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use crate::actor::{ActorId, Caps, Name, SessionFile, Supervision};
 use crate::message::Outgoing;
@@ -20,32 +23,34 @@ pub enum Command {
         caps: Caps,
     },
     /// Restarts a dead actor's nvim and pi in its folder. Its parent stays as it was.
-    Resume {
-        actor: ActorId,
-    },
+    Resume(Target),
     /// Makes a live actor the caller's goblin, under `caps` from its next tool call.
     Adopt {
-        actor: ActorId,
+        actor: Target,
         caps: Caps,
     },
     /// Cuts the actor's edge to its parent and lifts its policy from its next tool call.
-    Free {
-        actor: ActorId,
+    Free(Target),
+    Send {
+        to: Target,
+        message: Outgoing,
     },
-    Send(Outgoing),
-    Peek {
-        actor: ActorId,
-    },
+    Peek(Target),
     List,
     /// Stops the actor and removes its workspace if it owns one.
     Close {
-        actor: ActorId,
+        actor: Target,
         recursive: bool,
     },
     /// Moves the user's nvim UI to the actor's nvim server.
-    Switch {
-        actor: ActorId,
-    },
+    Switch(Target),
+}
+
+/// An actor as a client names it. The daemon resolves it against the live actors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Id(ActorId),
+    Name(Name),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,8 +59,8 @@ pub struct Spawn {
     pub context: Context,
     pub folder: Folder,
     pub supervision: Supervision,
-    /// `provider/id[:thinking]`; the caller's model when absent.
-    pub model: Option<String>,
+    /// The caller's model when absent.
+    pub model: Option<Model>,
     /// The first input, from the parent.
     pub task: String,
 }
@@ -72,6 +77,131 @@ pub enum Context {
 pub enum Folder {
     /// Work in this folder without owning it: a read-only goblin.
     Borrow(PathBuf),
-    /// Add a jj workspace from this one with `agent-workspace` and own it.
+    /// Add a jj workspace from this one and own it.
     NewWorkspace { from: PathBuf },
+}
+
+/// `provider/id[:thinking]`, as pi's `--model` takes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Model {
+    provider: String,
+    id: String,
+    thinking: Option<Thinking>,
+}
+
+impl FromStr for Model {
+    type Err = ModelError;
+
+    /// Model ids can contain `/` and `:` themselves, so only a suffix that names a thinking level
+    /// is one.
+    fn from_str(model: &str) -> Result<Self, Self::Err> {
+        let (provider, rest) = model.split_once('/').ok_or(ModelError::NoProvider)?;
+        let (id, thinking) = match rest.rsplit_once(':') {
+            Some((id, level)) => match level.parse() {
+                Ok(thinking) => (id, Some(thinking)),
+                Err(UnknownThinking) => (rest, None),
+            },
+            None => (rest, None),
+        };
+
+        if provider.is_empty() {
+            return Err(ModelError::NoProvider);
+        }
+        if id.is_empty() {
+            return Err(ModelError::NoId);
+        }
+
+        Ok(Self {
+            provider: provider.to_owned(),
+            id: id.to_owned(),
+            thinking,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelError {
+    NoProvider,
+    NoId,
+}
+
+impl Display for ModelError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoProvider => f.write_str("a model needs a provider: provider/id[:thinking]"),
+            Self::NoId => f.write_str("a model needs an id: provider/id[:thinking]"),
+        }
+    }
+}
+
+impl Error for ModelError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thinking {
+    Off,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl FromStr for Thinking {
+    type Err = UnknownThinking;
+
+    fn from_str(level: &str) -> Result<Self, Self::Err> {
+        match level {
+            "off" => Ok(Self::Off),
+            "minimal" => Ok(Self::Minimal),
+            "low" => Ok(Self::Low),
+            "medium" => Ok(Self::Medium),
+            "high" => Ok(Self::High),
+            "xhigh" => Ok(Self::Xhigh),
+            "max" => Ok(Self::Max),
+            _ => Err(UnknownThinking),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownThinking;
+
+#[cfg(test)]
+mod tests {
+    use super::{Model, ModelError, Thinking};
+
+    #[test]
+    fn a_model_parses_into_provider_id_and_thinking() {
+        let cases = [
+            (
+                "anthropic/claude-opus-4-5",
+                Ok(("anthropic", "claude-opus-4-5", None)),
+            ),
+            (
+                "anthropic/claude-opus-4-5:high",
+                Ok(("anthropic", "claude-opus-4-5", Some(Thinking::High))),
+            ),
+            (
+                "bedrock/anthropic.claude-v1:0",
+                Ok(("bedrock", "anthropic.claude-v1:0", None)),
+            ),
+            (
+                "openrouter/anthropic/claude:low",
+                Ok(("openrouter", "anthropic/claude", Some(Thinking::Low))),
+            ),
+            ("claude-opus-4-5", Err(ModelError::NoProvider)),
+            ("/claude", Err(ModelError::NoProvider)),
+            ("anthropic/", Err(ModelError::NoId)),
+        ];
+
+        for (input, expected) in cases {
+            let parsed = input.parse::<Model>();
+            let observed = parsed
+                .as_ref()
+                .map(|model| (model.provider.as_str(), model.id.as_str(), model.thinking))
+                .map_err(|error| *error);
+            assert_eq!((input, observed), (input, expected));
+        }
+    }
 }
