@@ -19,20 +19,40 @@ use std::fmt::{self, Display, Formatter};
 use std::path::PathBuf;
 use std::str::FromStr;
 
-/// A pi session id.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ActorId(String);
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-impl ActorId {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
+/// A pi session id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ActorId(Uuid);
+
+impl From<Uuid> for ActorId {
+    fn from(id: Uuid) -> Self {
+        Self(id)
     }
+}
+
+impl FromStr for ActorId {
+    type Err = uuid::Error;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        Uuid::parse_str(id).map(Self)
+    }
+}
+
+/// Who can command the daemon: the user through the CLI or servery, or an actor through its pi.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Author {
+    User,
+    Actor(ActorId),
 }
 
 /// What the user and other actors call an actor, e.g. `goblin-75-loan-variants`. pi shows it as
 /// the session name. It has no whitespace, so it reads as one word on a command line and in a
 /// message tag.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Name(String);
 
 impl FromStr for Name {
@@ -47,6 +67,20 @@ impl FromStr for Name {
         }
 
         Ok(Self(name.to_owned()))
+    }
+}
+
+impl TryFrom<String> for Name {
+    type Error = NameError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        name.parse()
+    }
+}
+
+impl From<Name> for String {
+    fn from(name: Name) -> Self {
+        name.0
     }
 }
 
@@ -68,7 +102,8 @@ impl Display for NameError {
 impl Error for NameError {}
 
 /// A pi session's JSONL file, by its absolute path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "PathBuf", into = "PathBuf")]
 pub struct SessionFile(PathBuf);
 
 impl TryFrom<PathBuf> for SessionFile {
@@ -86,6 +121,12 @@ impl TryFrom<PathBuf> for SessionFile {
         }
 
         Ok(Self(path))
+    }
+}
+
+impl From<SessionFile> for PathBuf {
+    fn from(file: SessionFile) -> Self {
+        file.0
     }
 }
 
@@ -110,7 +151,7 @@ impl Display for SessionFileError {
 
 impl Error for SessionFileError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Actor {
     id: ActorId,
     name: Name,
@@ -156,8 +197,14 @@ impl Actor {
 }
 
 impl Actor {
-    pub fn free(&mut self) {
+    pub fn free(&mut self, by: &Author) -> Result<(), NotParent> {
+        match by {
+            Author::Actor(id) if self.parent() != Some(id) => return Err(NotParent),
+            Author::User | Author::Actor(_) => {}
+        }
+
         self.supervision = Supervision::Free;
+        Ok(())
     }
 
     pub fn adopt(&mut self, parent: ActorId, caps: Caps) {
@@ -165,8 +212,21 @@ impl Actor {
     }
 }
 
+/// Only an actor's parent, or the user, may free it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotParent;
+
+impl Display for NotParent {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("only an actor's parent or the user can free it")
+    }
+}
+
+impl Error for NotParent {}
+
 /// The folder an actor works in.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Place {
     /// A folder the actor doesn't own: its Orc's for a read-only goblin, or wherever the user
     /// started pi.
@@ -175,7 +235,7 @@ pub enum Place {
     Owned(Workspace),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Workspace {
     pub dir: PathBuf,
     /// The workspace it was added from, where its commits get integrated.
@@ -183,12 +243,13 @@ pub struct Workspace {
 }
 
 /// The headless nvim whose terminal runs the actor's pi.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NvimServer {
     pub socket: PathBuf,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Supervision {
     /// Answers to nobody and runs under no policy, like a pi the user started.
     Free,
@@ -198,7 +259,7 @@ pub enum Supervision {
 
 /// What a supervised actor may do beyond the base policy, which allows committing, pushing and
 /// MR writes, and writing only inside jj working copies and temporary folders.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Caps {
     pub force_push: bool,
     /// May spawn goblins of its own.
@@ -206,14 +267,16 @@ pub struct Caps {
     pub tools: Tools,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tools {
     #[default]
     All,
     Only(Vec<String>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     /// nvim and pi are starting, and pi hasn't connected yet.
     Starting,
@@ -222,9 +285,77 @@ pub enum Status {
     Dead(Exit),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Exit {
     pub code: Option<i32>,
     /// The terminal's last lines.
     pub tail: Vec<String>,
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::path::PathBuf;
+
+    use uuid::Uuid;
+
+    use super::{Actor, ActorId, Author, Caps, NvimServer, Place, SessionFile, Supervision};
+
+    pub(crate) fn id(n: u128) -> ActorId {
+        ActorId::from(Uuid::from_u128(n))
+    }
+
+    pub(crate) fn actor(n: u128, supervision: Supervision) -> Actor {
+        Actor::new(
+            id(n),
+            format!("actor-{n}")
+                .parse()
+                .expect("test names have no whitespace"),
+            SessionFile::try_from(PathBuf::from(format!("/sessions/{n}.jsonl")))
+                .expect("test session files are absolute .jsonl paths"),
+            Place::Borrowed(PathBuf::from("/repo")),
+            NvimServer {
+                socket: PathBuf::from(format!("/run/{n}.pipe")),
+            },
+            supervision,
+        )
+    }
+
+    pub(crate) fn goblin_of(parent: u128) -> Actor {
+        actor(
+            2,
+            Supervision::Supervised {
+                parent: id(parent),
+                caps: Caps::default(),
+            },
+        )
+    }
+
+    #[test]
+    fn an_actor_id_is_a_uuid() {
+        let cases = [
+            ("01a20d51-6ee6-715e-835b-c0883aedcaee", true),
+            ("goblin-75-loan-variants", false),
+            ("", false),
+        ];
+
+        for (input, parses) in cases {
+            assert_eq!((input, input.parse::<ActorId>().is_ok()), (input, parses));
+        }
+    }
+
+    #[test]
+    fn only_its_parent_or_the_user_frees_an_actor() {
+        let cases = [
+            (Author::User, true),
+            (Author::Actor(id(1)), true),
+            (Author::Actor(id(2)), false),
+            (Author::Actor(id(3)), false),
+        ];
+
+        for (by, frees) in cases {
+            let mut goblin = goblin_of(1);
+            let freed = goblin.free(&by).is_ok();
+            assert_eq!((&by, freed, goblin.parent().is_none()), (&by, frees, frees));
+        }
+    }
 }

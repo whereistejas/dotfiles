@@ -1,27 +1,25 @@
 //! What a client asks the daemon to do.
 //!
 //! [`Spawn`] makes a new actor from a [`Context`] (a fork pi wrote, or nothing) in a [`Folder`]
-//! (borrowed, or a new jj workspace), under a [`Supervision`]. [`Command::Background`] is `/bg`:
-//! the fork becomes a free actor and the caller its goblin. The rest act on existing actors, each
-//! named by a [`Target`]: [`Command::Resume`] restarts a dead one without touching its edge, while
-//! [`Command::Adopt`] and [`Command::Free`] change only the edge.
+//! (borrowed, or a new jj workspace), under a [`Supervision`]. The rest act on existing actors,
+//! each named by a [`Target`]: [`Command::Resume`] restarts a dead one without touching its edge,
+//! while [`Command::Adopt`] and [`Command::Free`] change only the edge.
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use crate::actor::{ActorId, Caps, Name, SessionFile, Supervision};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::actor::{ActorId, Caps, Name, NameError, SessionFile, Supervision};
 use crate::message::Outgoing;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Command {
     Spawn(Spawn),
-    Background {
-        name: Name,
-        fork: SessionFile,
-        caps: Caps,
-    },
     /// Restarts a dead actor's nvim and pi in its folder. Its parent stays as it was.
     Resume(Target),
     /// Makes a live actor the caller's goblin, under `caps` from its next tool call.
@@ -29,7 +27,8 @@ pub enum Command {
         actor: Target,
         caps: Caps,
     },
-    /// Cuts the actor's edge to its parent and lifts its policy from its next tool call.
+    /// Cuts the actor's edge to its parent and lifts its policy from its next tool call. Only its
+    /// parent or the user may.
     Free(Target),
     Send {
         to: Target,
@@ -37,23 +36,42 @@ pub enum Command {
     },
     Peek(Target),
     List,
-    /// Stops the actor and removes its workspace if it owns one.
-    Close {
-        actor: Target,
-        recursive: bool,
-    },
+    /// Closes the actor's goblins, bottom-up, then stops the actor and removes its workspace if it
+    /// owns one.
+    Close(Target),
     /// Moves the user's nvim UI to the actor's nvim server.
     Switch(Target),
 }
 
-/// An actor as a client names it. The daemon resolves it against the live actors.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An actor as a client names it: by its id when the text is a UUID, else by its name. The daemon
+/// resolves it against the live actors.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub enum Target {
     Id(ActorId),
     Name(Name),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl FromStr for Target {
+    type Err = NameError;
+
+    fn from_str(target: &str) -> Result<Self, Self::Err> {
+        match Uuid::parse_str(target) {
+            Ok(id) => Ok(Self::Id(ActorId::from(id))),
+            Err(_) => target.parse().map(Self::Name),
+        }
+    }
+}
+
+impl TryFrom<String> for Target {
+    type Error = NameError;
+
+    fn try_from(target: String) -> Result<Self, Self::Error> {
+        target.parse()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Spawn {
     pub name: Name,
     pub context: Context,
@@ -65,7 +83,8 @@ pub struct Spawn {
     pub task: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Context {
     /// A fork of the caller's session that pi already wrote. The daemon rewrites its cwd.
     Fork(SessionFile),
@@ -73,7 +92,8 @@ pub enum Context {
     Fresh,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Folder {
     /// Work in this folder without owning it: a read-only goblin.
     Borrow(PathBuf),
@@ -82,7 +102,8 @@ pub enum Folder {
 }
 
 /// `provider/id[:thinking]`, as pi's `--model` takes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub struct Model {
     provider: String,
     id: String,
@@ -116,6 +137,14 @@ impl FromStr for Model {
             id: id.to_owned(),
             thinking,
         })
+    }
+}
+
+impl TryFrom<String> for Model {
+    type Error = ModelError;
+
+    fn try_from(model: String) -> Result<Self, Self::Error> {
+        model.parse()
     }
 }
 
@@ -169,7 +198,11 @@ pub struct UnknownThinking;
 
 #[cfg(test)]
 mod tests {
-    use super::{Model, ModelError, Thinking};
+    use uuid::Uuid;
+
+    use crate::actor::{ActorId, NameError};
+
+    use super::{Model, ModelError, Target, Thinking};
 
     #[test]
     fn a_model_parses_into_provider_id_and_thinking() {
@@ -202,6 +235,29 @@ mod tests {
                 .map(|model| (model.provider.as_str(), model.id.as_str(), model.thinking))
                 .map_err(|error| *error);
             assert_eq!((input, observed), (input, expected));
+        }
+    }
+
+    #[test]
+    fn a_target_is_an_id_when_it_parses_as_a_uuid_else_a_name() {
+        let uuid = "01a20d51-6ee6-715e-835b-c0883aedcaee";
+        let cases = [
+            (
+                uuid,
+                Ok(Target::Id(ActorId::from(
+                    Uuid::parse_str(uuid).expect("a valid uuid"),
+                ))),
+            ),
+            (
+                "goblin-75",
+                Ok(Target::Name("goblin-75".parse().expect("a valid name"))),
+            ),
+            ("two words", Err(NameError::Whitespace)),
+            ("", Err(NameError::Empty)),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!((input, input.parse::<Target>()), (input, expected));
         }
     }
 }

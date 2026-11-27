@@ -18,18 +18,21 @@
 
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 use crate::actor::{Actor, ActorId, NvimServer, SessionFile, Supervision};
 use crate::command::Command;
 use crate::message::{Envelope, MessageId, Outcome};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Opening {
     Pi(Hello),
     Command(Command),
 }
 
 /// Who a pi is. A pi that `dnd` didn't start registers as a free actor in a borrowed folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Hello {
     pub actor: ActorId,
     pub session: SessionFile,
@@ -38,7 +41,8 @@ pub struct Hello {
 }
 
 /// Every later line from a pi.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PiLine {
     Accepted(MessageId),
     Consumed(MessageId),
@@ -46,7 +50,8 @@ pub enum PiLine {
     Command(Command),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DaemonLine {
     Deliver(Envelope),
     /// The actor was adopted or freed. Its policy hook follows this from its next tool call.
@@ -54,7 +59,8 @@ pub enum DaemonLine {
     Response(Response),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Response {
     Done,
     Spawned(ActorId),
@@ -62,4 +68,72 @@ pub enum Response {
     /// A compact view of an actor's progress, for `peek`.
     Progress(String),
     Refused(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use uuid::Uuid;
+
+    use crate::actor::{ActorId, NvimServer, SessionFile};
+    use crate::command::{Command, Target};
+    use crate::message::{MessageId, Outgoing, WhenBusy};
+
+    use super::{Hello, Opening, PiLine};
+
+    const UUID: &str = "01a20d51-6ee6-715e-835b-c0883aedcaee";
+
+    #[test]
+    fn a_pi_opens_with_hello_then_sends_commands() {
+        let hello = format!(
+            r#"{{"pi":{{"actor":"{UUID}","session":"/sessions/orc.jsonl","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#
+        );
+        let send = r#"{"command":{"send":{"to":"goblin-75","message":{"id":"m1","text":"skip the tests","when_busy":"steer"}}}}"#;
+
+        let expected_hello = Opening::Pi(Hello {
+            actor: ActorId::from(Uuid::parse_str(UUID).expect("a valid uuid")),
+            session: SessionFile::try_from(PathBuf::from("/sessions/orc.jsonl"))
+                .expect("an absolute .jsonl path"),
+            cwd: PathBuf::from("/repo"),
+            nvim: NvimServer {
+                socket: PathBuf::from("/run/orc.pipe"),
+            },
+        });
+        let expected_send = PiLine::Command(Command::Send {
+            to: Target::Name("goblin-75".parse().expect("a valid name")),
+            message: Outgoing {
+                id: MessageId::new("m1"),
+                text: "skip the tests".to_owned(),
+                when_busy: WhenBusy::Steer,
+            },
+        });
+
+        assert_eq!(
+            serde_json::from_str::<Opening>(&hello).expect("hello parses"),
+            expected_hello
+        );
+        assert_eq!(
+            serde_json::from_str::<PiLine>(send).expect("send parses"),
+            expected_send
+        );
+    }
+
+    #[test]
+    fn a_line_with_a_value_that_does_not_parse_is_refused() {
+        let cases = [
+            ("can't contain whitespace", r#"{"command":{"free":"two words"}}"#.to_owned()),
+            ("isn't an absolute path", format!(r#"{{"pi":{{"actor":"{UUID}","session":"sessions/orc.jsonl","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#)),
+            ("UUID parsing failed", r#"{"pi":{"actor":"orc","session":"/s.jsonl","cwd":"/repo","nvim":{"socket":"/run/orc.pipe"}}}"#.to_owned()),
+            ("needs a provider", r#"{"command":{"spawn":{"name":"g","context":"fresh","folder":{"borrow":"/repo"},"supervision":"free","model":"claude","task":"t"}}}"#.to_owned()),
+            ("isn't a .jsonl file", format!(r#"{{"pi":{{"actor":"{UUID}","session":"/sessions/orc","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#)),
+        ];
+
+        for (reason, line) in cases {
+            let error = serde_json::from_str::<Opening>(&line)
+                .expect_err(reason)
+                .to_string();
+            assert!(error.contains(reason), "expected {reason:?}, got {error:?}");
+        }
+    }
 }

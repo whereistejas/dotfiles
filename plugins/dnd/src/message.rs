@@ -21,11 +21,14 @@
 
 use std::time::SystemTime;
 
-use crate::actor::{Actor, ActorId, Exit, SessionFile};
+use serde::{Deserialize, Serialize};
+
+use crate::actor::{Actor, ActorId, Author, Exit, SessionFile};
 
 /// Chosen by the sender. Sending the same id twice returns the first message, so a client may
 /// retry after a crash.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct MessageId(String);
 
 impl MessageId {
@@ -34,14 +37,8 @@ impl MessageId {
     }
 }
 
-/// Who can write an [`Outgoing`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Author {
-    User,
-    Actor(ActorId),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Sender {
     User,
     Actor(ActorId),
@@ -58,7 +55,7 @@ impl From<Author> for Sender {
 }
 
 /// Text for one actor, before the daemon knows what kind of message it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Outgoing {
     pub id: MessageId,
     pub text: String,
@@ -66,7 +63,8 @@ pub struct Outgoing {
 }
 
 /// How a message reaches an actor that is in the middle of a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WhenBusy {
     /// At the next safe point of the current run, after the tool call in flight.
     #[default]
@@ -75,7 +73,7 @@ pub enum WhenBusy {
     Queue,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Envelope {
     id: MessageId,
     from: Sender,
@@ -101,7 +99,7 @@ impl Envelope {
         Self {
             id,
             from: from.into(),
-            to: to.id().clone(),
+            to: *to.id(),
             body,
             at,
         }
@@ -110,7 +108,7 @@ impl Envelope {
     /// `None` unless this is a request: nothing else gets an answer.
     pub fn reply_to(&self, id: MessageId, outcome: Outcome, at: SystemTime) -> Option<Self> {
         let to = match (&self.body, &self.from) {
-            (Body::Request { .. }, Sender::Actor(requester)) => requester.clone(),
+            (Body::Request { .. }, Sender::Actor(requester)) => *requester,
             (Body::Request { .. }, Sender::User | Sender::Daemon) => return None,
             (
                 Body::Input { .. }
@@ -128,7 +126,7 @@ impl Envelope {
         };
         Some(Self {
             id,
-            from: Sender::Actor(self.to.clone()),
+            from: Sender::Actor(self.to),
             to,
             body,
             at,
@@ -137,10 +135,10 @@ impl Envelope {
 
     /// `None` for a free actor.
     pub fn report(id: MessageId, from: &Actor, outcome: Outcome, at: SystemTime) -> Option<Self> {
-        let parent = from.parent()?.clone();
+        let parent = *from.parent()?;
         Some(Self {
             id,
-            from: Sender::Actor(from.id().clone()),
+            from: Sender::Actor(*from.id()),
             to: parent,
             body: Body::Report(outcome),
             at,
@@ -149,9 +147,9 @@ impl Envelope {
 
     /// `None` for a free actor.
     pub fn down(id: MessageId, dead: &Actor, exit: Exit, at: SystemTime) -> Option<Self> {
-        let parent = dead.parent()?.clone();
+        let parent = *dead.parent()?;
         let body = Body::Down {
-            actor: dead.id().clone(),
+            actor: *dead.id(),
             exit,
         };
         Some(Self {
@@ -167,7 +165,7 @@ impl Envelope {
         Self {
             id,
             from: Sender::Daemon,
-            to: to.id().clone(),
+            to: *to.id(),
             body: Body::Notice(notice),
             at,
         }
@@ -178,7 +176,8 @@ impl Envelope {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Body {
     /// From the recipient's parent or the user. Its next report covers it.
     Input {
@@ -206,7 +205,8 @@ pub enum Body {
 }
 
 /// How a run settled.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Outcome {
     /// `text` is the final answer; the transcript has the rest.
     Answered {
@@ -218,7 +218,8 @@ pub enum Outcome {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Notice {
     Freed,
     Adopted { by: ActorId },
@@ -242,36 +243,12 @@ pub enum Delivery {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::time::SystemTime;
 
-    use crate::actor::{Actor, ActorId, Caps, NvimServer, Place, SessionFile, Supervision};
+    use crate::actor::tests::{actor, goblin_of, id};
+    use crate::actor::{Author, Supervision};
 
-    use super::{Author, Body, Envelope, MessageId, Outcome, Outgoing, WhenBusy};
-
-    fn actor(id: &str, supervision: Supervision) -> Actor {
-        Actor::new(
-            ActorId::new(id),
-            id.parse().expect("test names have no whitespace"),
-            SessionFile::try_from(PathBuf::from(format!("/sessions/{id}.jsonl")))
-                .expect("test session files are absolute .jsonl paths"),
-            Place::Borrowed(PathBuf::from("/repo")),
-            NvimServer {
-                socket: PathBuf::from(format!("/run/{id}.pipe")),
-            },
-            supervision,
-        )
-    }
-
-    fn goblin_of(parent: &str) -> Actor {
-        actor(
-            "goblin",
-            Supervision::Supervised {
-                parent: ActorId::new(parent),
-                caps: Caps::default(),
-            },
-        )
-    }
+    use super::{Body, Envelope, MessageId, Outcome, Outgoing, WhenBusy};
 
     fn outgoing() -> Outgoing {
         Outgoing {
@@ -287,7 +264,7 @@ mod tests {
 
     #[test]
     fn the_relation_to_the_recipient_picks_the_body() {
-        let goblin = goblin_of("orc");
+        let goblin = goblin_of(1);
         let input = Body::Input {
             text: "skip the tests".to_owned(),
             when_busy: WhenBusy::Steer,
@@ -299,8 +276,8 @@ mod tests {
 
         let cases = [
             (Author::User, &input),
-            (Author::Actor(ActorId::new("orc")), &input),
-            (Author::Actor(ActorId::new("peer")), &request),
+            (Author::Actor(id(1)), &input),
+            (Author::Actor(id(3)), &request),
         ];
 
         for (from, expected) in cases {
@@ -312,29 +289,26 @@ mod tests {
 
     #[test]
     fn only_a_request_gets_a_reply() {
-        let goblin = goblin_of("orc");
+        let goblin = goblin_of(1);
 
-        let cases = [(ActorId::new("orc"), false), (ActorId::new("peer"), true)];
+        let cases = [(id(1), false), (id(3), true)];
 
         for (from, replied) in cases {
             let envelope = Envelope::address(
                 outgoing(),
-                Author::Actor(from.clone()),
+                Author::Actor(from),
                 &goblin,
                 SystemTime::UNIX_EPOCH,
             );
             let reply =
                 envelope.reply_to(MessageId::new("r1"), cancelled(), SystemTime::UNIX_EPOCH);
-            assert_eq!((&from, reply.is_some()), (&from, replied));
+            assert_eq!((from, reply.is_some()), (from, replied));
         }
     }
 
     #[test]
     fn only_a_supervised_actor_reports() {
-        let cases = [
-            (goblin_of("orc"), true),
-            (actor("orc", Supervision::Free), false),
-        ];
+        let cases = [(goblin_of(1), true), (actor(1, Supervision::Free), false)];
 
         for (from, reported) in cases {
             let report = Envelope::report(
