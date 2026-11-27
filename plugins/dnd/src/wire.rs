@@ -59,6 +59,9 @@ pub enum DaemonLine {
     /// On connect, and whenever the actor's parent or effective caps change. The caps are the
     /// effective ones; the policy hook follows them from the next tool call.
     Supervision(Supervision),
+    /// On connect, when another actor already had the name the pi asked for. pi takes it as its
+    /// session name.
+    Renamed(Name),
     Response(Response),
 }
 

@@ -71,6 +71,13 @@ impl FromStr for Name {
     }
 }
 
+impl Name {
+    /// The name with `-n` appended, for the nth actor that asked for it: `orc` → `orc-2`.
+    pub fn numbered(&self, n: usize) -> Name {
+        todo!()
+    }
+}
+
 impl TryFrom<String> for Name {
     type Error = NameError;
 

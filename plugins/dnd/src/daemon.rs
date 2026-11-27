@@ -559,6 +559,8 @@ mod tests {
         next: u128,
         calls: Vec<Call>,
         failing_launch: bool,
+        /// The nvim server whose stop fails.
+        failing_stop: Option<PathBuf>,
         launched: HashMap<ActorId, Launch>,
     }
 
@@ -664,6 +666,10 @@ mod tests {
         }
 
         fn stop(&mut self, nvim: &NvimServer) -> Result<(), HostError> {
+            if self.failing_stop.as_ref() == Some(&nvim.socket) {
+                return Err(HostError("nvim didn't stop".to_owned()));
+            }
+
             self.calls.push(Call::Stop(nvim.socket.clone()));
             Ok(())
         }
@@ -1496,5 +1502,124 @@ mod tests {
             )
         );
         assert_eq!(daemon.host().supervisions_to(&orc), [Supervision::Free]);
+    }
+
+    /// A pi the user started, connected under the name it asked for.
+    fn stranger(daemon: &mut Daemon<FakeHost>, n: u128, called: &str) -> ActorId {
+        let id = ActorId::from(Uuid::from_u128(2000 + n));
+        let session = SessionFile::try_from(PathBuf::from(format!("/sessions/stranger-{n}.jsonl")))
+            .expect("an absolute .jsonl path");
+        daemon.connected(Hello {
+            actor: id,
+            name: name(called),
+            session,
+            cwd: PathBuf::from("/repo"),
+            nvim: nvim(&id),
+        });
+        id
+    }
+
+    #[test]
+    fn a_send_to_a_dead_actor_is_refused() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        daemon.exited(&goblin, exit());
+
+        let sent = daemon.from_actor(
+            &orc,
+            ActorCommand::Send {
+                to: Target::Id(goblin),
+                message: outgoing("m1", "still there?"),
+            },
+        );
+
+        assert_eq!(sent, Err(Refusal::Dead(goblin)));
+    }
+
+    #[test]
+    fn any_actor_resumes_peeks_at_and_sends_to_any_other() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        let peer = orc_peer(&mut daemon);
+        daemon.exited(&goblin, exit());
+
+        let steps = [
+            (
+                "resume",
+                ActorCommand::Resume(Target::Id(goblin)),
+                Response::Done,
+            ),
+            (
+                "peek",
+                ActorCommand::Peek(Target::Id(goblin)),
+                Response::Progress(String::new()),
+            ),
+            (
+                "send",
+                ActorCommand::Send {
+                    to: Target::Id(goblin),
+                    message: outgoing("m1", "hello"),
+                },
+                Response::Done,
+            ),
+        ];
+
+        for (step, command, expected) in steps {
+            assert_eq!(
+                (step, daemon.from_actor(&peer, command)),
+                (step, Ok(expected))
+            );
+        }
+    }
+
+    #[test]
+    fn a_close_that_fails_partway_keeps_the_actors_it_did_not_close() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let middle = goblin(&mut daemon, &orc, "middle");
+        let leaf = goblin(&mut daemon, &middle, "leaf");
+        daemon.host_mut().failing_stop = Some(nvim(&middle).socket);
+
+        let closed = daemon.from_user(UserCommand::Close(Target::Id(orc)));
+
+        assert!(matches!(closed, Err(Refusal::Host(_))), "{closed:?}");
+        let left: Vec<ActorId> = listed(&mut daemon)
+            .iter()
+            .map(|actor| *actor.id())
+            .collect();
+        assert_eq!(left, [orc, middle]);
+        assert!(find(&mut daemon, &leaf).is_none());
+    }
+
+    #[test]
+    fn a_pi_whose_name_is_taken_is_renamed_and_told() {
+        let mut daemon = new_daemon();
+        let first = stranger(&mut daemon, 1, "twin");
+        let second = stranger(&mut daemon, 2, "twin");
+        let third = stranger(&mut daemon, 3, "twin");
+
+        let cases = [
+            (first, "twin", None),
+            (second, "twin-2", Some(name("twin-2"))),
+            (third, "twin-3", Some(name("twin-3"))),
+        ];
+
+        for (id, called, told) in cases {
+            let actor = find(&mut daemon, &id).expect("a connected pi is listed");
+            let renamed = daemon.host().calls.iter().find_map(|call| match call {
+                Call::Push(to, DaemonLine::Renamed(name)) if *to == id => Some(name.clone()),
+                Call::AddWorkspace(_)
+                | Call::RemoveWorkspace(_)
+                | Call::Launch(_)
+                | Call::Stop(_)
+                | Call::Push(..) => None,
+            });
+            assert_eq!(
+                (called, actor.name(), renamed),
+                (called, &name(called), told)
+            );
+        }
     }
 }
