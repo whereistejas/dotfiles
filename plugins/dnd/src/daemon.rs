@@ -1,12 +1,12 @@
 //! The daemon core: the registry of actors and the messages between them, and the rules that
 //! change them.
 //!
-//! [`Daemon`] applies a [`Command`] from an [`Author`] and the events a connected pi reports, and
-//! acts on the world only through its [`Host`]. A command it won't carry out comes back as a
-//! [`Refusal`].
+//! [`Daemon`] applies a [`UserCommand`] or an [`ActorCommand`] and the events a connected pi
+//! reports, and acts on the world only through its [`Host`]. A command it won't carry out comes
+//! back as a [`Refusal`].
 //!
 //! ```text
-//!   Command ──command──▶ ┌────────────────────┐ ──▶ Host: workspaces, nvim, pi
+//!   Command ──from_*───▶ ┌────────────────────┐ ──▶ Host: workspaces, nvim, pi
 //!   Hello ───connected─▶ │ Daemon             │ ──▶ Host::push: Deliver, Supervision
 //!   PiLine ──accepted, ─▶ │  actors: the tree  │
 //!            consumed,   │  messages: Tracked │
@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
-use crate::actor::{Actor, ActorId, Author, CannotFree, Exit, Name};
-use crate::command::{Command, Target};
+use crate::actor::{Actor, ActorId, CannotFree, Exit, Name};
+use crate::command::{ActorCommand, Target, UserCommand};
 use crate::host::{Host, HostError};
 use crate::message::{MessageId, Outcome, Tracked};
 use crate::wire::{Hello, Response};
@@ -52,7 +52,11 @@ impl<H: Host> Daemon<H> {
 }
 
 impl<H: Host> Daemon<H> {
-    pub fn command(&mut self, from: &Author, command: Command) -> Result<Response, Refusal> {
+    pub fn from_user(&mut self, command: UserCommand) -> Result<Response, Refusal> {
+        todo!()
+    }
+
+    pub fn from_actor(&mut self, by: &ActorId, command: ActorCommand) -> Result<Response, Refusal> {
         todo!()
     }
 }
@@ -86,8 +90,6 @@ impl<H: Host> Daemon<H> {
 pub enum Refusal {
     NoSuchActor(Target),
     NameTaken(Name),
-    /// Only an actor can adopt: it becomes the parent.
-    NotAnActor,
     CannotFree,
     /// Only the user or one of its ancestors can close an actor.
     NotAncestor,
@@ -110,7 +112,6 @@ impl Display for Refusal {
             Self::NoSuchActor(Target::Id(id)) => write!(f, "no actor has the id {id:?}"),
             Self::NoSuchActor(Target::Name(name)) => write!(f, "no actor is named {name:?}"),
             Self::NameTaken(name) => write!(f, "an actor is already named {name:?}"),
-            Self::NotAnActor => f.write_str("only an actor can adopt"),
             Self::CannotFree => CannotFree.fmt(f),
             Self::NotAncestor => f.write_str("only the user or an actor's ancestor can close it"),
             Self::Dead(id) => write!(f, "actor {id:?} is dead; resume it first"),
@@ -146,10 +147,10 @@ mod tests {
     use uuid::Uuid;
 
     use crate::actor::{
-        Actor, ActorId, Author, Caps, Exit, Name, NvimServer, Place, SessionFile, Status,
-        Supervision, Workspace,
+        Actor, ActorId, Caps, Exit, Name, NvimServer, Place, SessionFile, Status, Supervision,
+        Workspace,
     };
-    use crate::command::{Command, Context, Folder, Spawn, Target};
+    use crate::command::{ActorCommand, Context, Folder, Spawn, Target, UserCommand};
     use crate::host::{Host, HostError, Launch};
     use crate::message::{Body, MessageId, Notice, Outcome, Outgoing, WhenBusy};
     use crate::wire::{DaemonLine, Hello, Response};
@@ -307,20 +308,27 @@ mod tests {
         }
     }
 
-    fn supervised(parent: ActorId) -> Supervision {
-        Supervision::Supervised {
-            parent,
-            caps: Caps::default(),
+    fn with_subagents() -> Caps {
+        Caps {
+            subagents: true,
+            ..Caps::default()
         }
     }
 
-    fn with_subagents(parent: ActorId) -> Supervision {
-        Supervision::Supervised {
-            parent,
-            caps: Caps {
-                subagents: true,
-                ..Caps::default()
-            },
+    fn with_force_push() -> Caps {
+        Caps {
+            force_push: true,
+            ..Caps::default()
+        }
+    }
+
+    fn repo() -> Folder {
+        Folder::Borrow(PathBuf::from("/repo"))
+    }
+
+    fn new_workspace() -> Folder {
+        Folder::NewWorkspace {
+            from: PathBuf::from("/code/repo"),
         }
     }
 
@@ -328,7 +336,8 @@ mod tests {
         Daemon::new(FakeHost::default())
     }
 
-    /// A pi the user started, connected. Its id is far from the ones the fake hands out.
+    /// A root the user started by running pi, connected. Its id is far from the ones the fake
+    /// hands out.
     fn orc(daemon: &mut Daemon<FakeHost>, n: u128) -> ActorId {
         let id = ActorId::from(Uuid::from_u128(1000 + n));
         let session = SessionFile::try_from(PathBuf::from(format!("/sessions/orc-{n}.jsonl")))
@@ -347,50 +356,74 @@ mod tests {
         orc(daemon, 99)
     }
 
-    fn try_spawn(
-        daemon: &mut Daemon<FakeHost>,
-        by: &Author,
-        called: &str,
-        folder: Folder,
-        supervision: Supervision,
-    ) -> Result<ActorId, Refusal> {
-        let spawn = Spawn {
+    fn spawn(called: &str, folder: Folder) -> Spawn {
+        Spawn {
             name: name(called),
             context: Context::Fresh,
             folder,
-            supervision,
             model: None,
             task: outgoing(&format!("task-{called}"), "do it"),
-        };
+        }
+    }
 
-        match daemon.command(by, Command::Spawn(spawn))? {
+    /// A root the user starts through servery.
+    fn start(
+        daemon: &mut Daemon<FakeHost>,
+        called: &str,
+        folder: Folder,
+    ) -> Result<ActorId, Refusal> {
+        match daemon.from_user(UserCommand::Start(spawn(called, folder)))? {
+            Response::Spawned(id) => Ok(id),
+            other => panic!("start answered {other:?}"),
+        }
+    }
+
+    /// A goblin `parent` spawns under itself.
+    fn try_spawn(
+        daemon: &mut Daemon<FakeHost>,
+        parent: &ActorId,
+        called: &str,
+        folder: Folder,
+        caps: Caps,
+    ) -> Result<ActorId, Refusal> {
+        match daemon.from_actor(
+            parent,
+            ActorCommand::Spawn {
+                spawn: spawn(called, folder),
+                caps,
+            },
+        )? {
             Response::Spawned(id) => Ok(id),
             other => panic!("spawn answered {other:?}"),
         }
     }
 
-    /// A connected read-only goblin of `parent` that may spawn its own, spawned by the user.
-    fn goblin(daemon: &mut Daemon<FakeHost>, parent: ActorId, called: &str) -> ActorId {
-        connected(daemon, called, with_subagents(parent))
+    fn connect(daemon: &mut Daemon<FakeHost>, id: &ActorId) {
+        let hello = daemon.host().hello(id);
+        daemon.connected(hello);
     }
 
-    fn connected(daemon: &mut Daemon<FakeHost>, called: &str, supervision: Supervision) -> ActorId {
-        let id = try_spawn(
-            daemon,
-            &Author::User,
-            called,
-            Folder::Borrow(PathBuf::from("/repo")),
-            supervision,
-        )
-        .expect("the spawn succeeds");
-        let hello = daemon.host().hello(&id);
-        daemon.connected(hello);
+    /// A connected goblin of `parent` with the caps given.
+    fn connected(
+        daemon: &mut Daemon<FakeHost>,
+        parent: &ActorId,
+        called: &str,
+        folder: Folder,
+        caps: Caps,
+    ) -> ActorId {
+        let id = try_spawn(daemon, parent, called, folder, caps).expect("the spawn succeeds");
+        connect(daemon, &id);
         id
+    }
+
+    /// A connected read-only goblin of `parent` that may spawn its own.
+    fn goblin(daemon: &mut Daemon<FakeHost>, parent: &ActorId, called: &str) -> ActorId {
+        connected(daemon, parent, called, repo(), with_subagents())
     }
 
     fn listed(daemon: &mut Daemon<FakeHost>) -> Vec<Actor> {
         match daemon
-            .command(&Author::User, Command::List)
+            .from_user(UserCommand::List)
             .expect("list always succeeds")
         {
             Response::Actors(actors) => actors,
@@ -419,25 +452,31 @@ mod tests {
     }
 
     #[test]
-    fn a_spawned_actor_starts_under_the_supervision_it_was_given() {
+    fn the_user_starts_a_root_and_an_orc_spawns_its_own_child() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
 
-        let cases = [("goblin", supervised(orc)), ("free", Supervision::Free)];
-
-        for (called, supervision) in cases {
-            let id = try_spawn(
-                &mut daemon,
-                &Author::User,
-                called,
-                Folder::Borrow(PathBuf::from("/repo")),
-                supervision.clone(),
-            )
+        let root = start(&mut daemon, "root", repo()).expect("the start succeeds");
+        let child = try_spawn(&mut daemon, &orc, "child", repo(), with_force_push())
             .expect("the spawn succeeds");
-            let actor = find(&mut daemon, &id).expect("the spawned actor is listed");
+
+        let cases = [
+            ("root", root, Supervision::Free),
+            (
+                "child",
+                child,
+                Supervision::Supervised {
+                    parent: orc,
+                    caps: with_force_push(),
+                },
+            ),
+        ];
+
+        for (case, id, supervision) in cases {
+            let actor = find(&mut daemon, &id).expect("the new actor is listed");
             assert_eq!(
-                (called, actor.supervision(), actor.status()),
-                (called, &supervision, &Status::Starting)
+                (case, actor.supervision(), actor.status()),
+                (case, &supervision, &Status::Starting)
             );
         }
     }
@@ -446,24 +485,13 @@ mod tests {
     fn a_spawn_in_a_new_workspace_owns_it_and_a_borrow_does_not() {
         let mut daemon = new_daemon();
 
-        let owned = try_spawn(
+        let owned = start(&mut daemon, "owner", new_workspace()).expect("the start succeeds");
+        let borrowed = start(
             &mut daemon,
-            &Author::User,
-            "owner",
-            Folder::NewWorkspace {
-                from: PathBuf::from("/code/repo"),
-            },
-            Supervision::Free,
-        )
-        .expect("the spawn succeeds");
-        let borrowed = try_spawn(
-            &mut daemon,
-            &Author::User,
             "borrower",
             Folder::Borrow(PathBuf::from("/code/repo")),
-            Supervision::Free,
         )
-        .expect("the spawn succeeds");
+        .expect("the start succeeds");
 
         let workspace = Workspace {
             dir: PathBuf::from("/code/repo-owner"),
@@ -484,17 +512,9 @@ mod tests {
         let mut daemon = new_daemon();
         daemon.host_mut().failing_launch = true;
 
-        let spawned = try_spawn(
-            &mut daemon,
-            &Author::User,
-            "owner",
-            Folder::NewWorkspace {
-                from: PathBuf::from("/code/repo"),
-            },
-            Supervision::Free,
-        );
+        let started = start(&mut daemon, "owner", new_workspace());
 
-        assert!(matches!(spawned, Err(Refusal::Host(_))), "{spawned:?}");
+        assert!(matches!(started, Err(Refusal::Host(_))), "{started:?}");
         assert_eq!(
             daemon.host().effects(),
             [
@@ -508,122 +528,66 @@ mod tests {
     #[test]
     fn a_name_is_taken_until_its_actor_is_closed() {
         let mut daemon = new_daemon();
-        let first = try_spawn(
-            &mut daemon,
-            &Author::User,
-            "twin",
-            Folder::Borrow(PathBuf::from("/repo")),
-            Supervision::Free,
-        )
-        .expect("the spawn succeeds");
+        let first = start(&mut daemon, "twin", repo()).expect("the start succeeds");
 
-        let again = try_spawn(
-            &mut daemon,
-            &Author::User,
-            "twin",
-            Folder::Borrow(PathBuf::from("/repo")),
-            Supervision::Free,
+        assert_eq!(
+            start(&mut daemon, "twin", repo()),
+            Err(Refusal::NameTaken(name("twin")))
         );
-        assert_eq!(again, Err(Refusal::NameTaken(name("twin"))));
 
         daemon.exited(&first, exit());
-        let after_death = try_spawn(
-            &mut daemon,
-            &Author::User,
-            "twin",
-            Folder::Borrow(PathBuf::from("/repo")),
-            Supervision::Free,
+        assert_eq!(
+            start(&mut daemon, "twin", repo()),
+            Err(Refusal::NameTaken(name("twin")))
         );
-        assert_eq!(after_death, Err(Refusal::NameTaken(name("twin"))));
 
         daemon
-            .command(&Author::User, Command::Close(Target::Id(first)))
+            .from_user(UserCommand::Close(Target::Id(first)))
             .expect("the user closes anything");
-        let after_close = try_spawn(
-            &mut daemon,
-            &Author::User,
-            "twin",
-            Folder::Borrow(PathBuf::from("/repo")),
-            Supervision::Free,
-        );
+        let after_close = start(&mut daemon, "twin", repo());
         assert!(after_close.is_ok(), "{after_close:?}");
     }
 
     #[test]
-    fn a_goblin_spawns_only_with_subagents_and_grants_only_caps_it_has() {
+    fn only_an_orc_spawns_and_grants_only_caps_it_has() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let plain = connected(&mut daemon, "plain", supervised(orc));
-        let able = goblin(&mut daemon, orc, "able");
+        let able = goblin(&mut daemon, &orc, "able");
+        let plain = connected(&mut daemon, &orc, "plain", repo(), Caps::default());
 
-        let force_push = Caps {
-            force_push: true,
-            ..Caps::default()
-        };
         let cases = [
-            ("the user", Author::User, force_push.clone(), Ok(())),
+            ("a root granting force-push", orc, with_force_push(), Ok(())),
+            ("a goblin with subagents", able, Caps::default(), Ok(())),
             (
-                "a free actor",
-                Author::Actor(orc),
-                force_push.clone(),
-                Ok(()),
-            ),
-            (
-                "a goblin with subagents",
-                Author::Actor(able),
-                Caps::default(),
-                Ok(()),
-            ),
-            (
-                "a goblin granting force-push",
-                Author::Actor(able),
-                force_push,
+                "a goblin granting force-push it lacks",
+                able,
+                with_force_push(),
                 Err(Refusal::CapsExceeded),
+            ),
+            (
+                "a goblin without subagents",
+                plain,
+                Caps::default(),
+                Err(Refusal::NoSubagents),
             ),
         ];
 
-        for (n, (case, by, caps, expected)) in cases.into_iter().enumerate() {
-            let parent = match &by {
-                Author::User => orc,
-                Author::Actor(id) => *id,
-            };
-            let spawned = try_spawn(
-                &mut daemon,
-                &by,
-                &format!("child-{n}"),
-                Folder::Borrow(PathBuf::from("/repo")),
-                Supervision::Supervised { parent, caps },
-            );
+        for (n, (case, parent, caps, expected)) in cases.into_iter().enumerate() {
+            let spawned = try_spawn(&mut daemon, &parent, &format!("child-{n}"), repo(), caps);
             assert_eq!((case, spawned.map(|_| ())), (case, expected));
         }
-
-        let without = try_spawn(
-            &mut daemon,
-            &Author::Actor(plain),
-            "child",
-            Folder::Borrow(PathBuf::from("/repo")),
-            supervised(plain),
-        );
-        assert_eq!(without, Err(Refusal::NoSubagents));
     }
 
     #[test]
     fn the_task_reaches_a_goblin_after_its_supervision_once_it_connects() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let id = try_spawn(
-            &mut daemon,
-            &Author::Actor(orc),
-            "goblin",
-            Folder::Borrow(PathBuf::from("/repo")),
-            supervised(orc),
-        )
-        .expect("the spawn succeeds");
+        let id = try_spawn(&mut daemon, &orc, "goblin", repo(), Caps::default())
+            .expect("the spawn succeeds");
 
         assert_eq!(daemon.host().bodies_to(&id), []);
 
-        let hello = daemon.host().hello(&id);
-        daemon.connected(hello);
+        connect(&mut daemon, &id);
 
         let task = Body::Input {
             text: "do it".to_owned(),
@@ -646,23 +610,27 @@ mod tests {
             "{pushed:?}"
         );
         assert_eq!(daemon.host().bodies_to(&id), [task]);
-        assert_eq!(daemon.host().supervisions_to(&id), [supervised(orc)]);
+        assert_eq!(
+            daemon.host().supervisions_to(&id),
+            [Supervision::Supervised {
+                parent: orc,
+                caps: Caps::default()
+            }]
+        );
     }
 
     #[test]
     fn resending_a_message_id_delivers_it_once() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let goblin = goblin(&mut daemon, orc, "goblin");
+        let goblin = goblin(&mut daemon, &orc, "goblin");
 
         for _ in 0..2 {
-            let send = Command::Send {
+            let send = ActorCommand::Send {
                 to: Target::Id(goblin),
                 message: outgoing("m1", "skip the tests"),
             };
-            daemon
-                .command(&Author::Actor(orc), send)
-                .expect("the send succeeds");
+            daemon.from_actor(&orc, send).expect("the send succeeds");
         }
 
         let steer = Body::Input {
@@ -681,13 +649,13 @@ mod tests {
         let mut daemon = new_daemon();
         let first = orc(&mut daemon, 1);
         let second = orc(&mut daemon, 2);
-        let goblin = goblin(&mut daemon, first, "goblin");
+        let goblin = goblin(&mut daemon, &first, "goblin");
 
         daemon.settled(&goblin, answered("one"));
         daemon
-            .command(
-                &Author::Actor(second),
-                Command::Adopt {
+            .from_actor(
+                &second,
+                ActorCommand::Adopt {
                     actor: Target::Id(goblin),
                     caps: Caps::default(),
                 },
@@ -695,7 +663,7 @@ mod tests {
             .expect("the adopt succeeds");
         daemon.settled(&goblin, answered("two"));
         daemon
-            .command(&Author::Actor(second), Command::Free(Target::Id(goblin)))
+            .from_actor(&second, ActorCommand::Free(Target::Id(goblin)))
             .expect("the parent frees");
         daemon.settled(&goblin, answered("three"));
 
@@ -714,18 +682,14 @@ mod tests {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
         let peer = orc_peer(&mut daemon);
-        let goblin = goblin(&mut daemon, orc, "goblin");
+        let goblin = goblin(&mut daemon, &orc, "goblin");
 
         for id in ["consumed", "unread"] {
-            daemon
-                .command(
-                    &Author::Actor(peer),
-                    Command::Send {
-                        to: Target::Id(goblin),
-                        message: outgoing(id, "what's the plan?"),
-                    },
-                )
-                .expect("the send succeeds");
+            let send = ActorCommand::Send {
+                to: Target::Id(goblin),
+                message: outgoing(id, "what's the plan?"),
+            };
+            daemon.from_actor(&peer, send).expect("the send succeeds");
         }
         daemon.accepted(&goblin, &MessageId::new("consumed"));
         daemon.consumed(&goblin, &MessageId::new("consumed"));
@@ -745,7 +709,7 @@ mod tests {
     fn a_dead_goblin_sends_down_to_its_parent() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let goblin = goblin(&mut daemon, orc, "goblin");
+        let goblin = goblin(&mut daemon, &orc, "goblin");
 
         daemon.exited(&goblin, exit());
 
@@ -768,23 +732,16 @@ mod tests {
     fn messages_to_a_dead_actor_wait_until_it_is_resumed() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let goblin = goblin(&mut daemon, orc, "goblin");
+        let goblin = goblin(&mut daemon, &orc, "goblin");
 
         daemon.exited(&orc, exit());
         daemon.settled(&goblin, answered("done"));
         assert_eq!(daemon.host().bodies_to(&orc), []);
 
         daemon
-            .command(&Author::User, Command::Resume(Target::Id(orc)))
+            .from_user(UserCommand::Resume(Target::Id(orc)))
             .expect("a dead actor resumes");
-        let hello = Hello {
-            actor: orc,
-            name: name("orc-1"),
-            session: find(&mut daemon, &orc).expect("listed").session().clone(),
-            cwd: PathBuf::from("/repo"),
-            nvim: nvim(&orc),
-        };
-        daemon.connected(hello);
+        connect(&mut daemon, &orc);
 
         assert_eq!(
             daemon.host().bodies_to(&orc),
@@ -796,14 +753,16 @@ mod tests {
     fn resume_relaunches_only_a_dead_actor_and_keeps_its_parent() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let goblin = goblin(&mut daemon, orc, "goblin");
+        let goblin = goblin(&mut daemon, &orc, "goblin");
 
-        let alive = daemon.command(&Author::User, Command::Resume(Target::Id(goblin)));
-        assert_eq!(alive, Err(Refusal::Alive(goblin)));
+        assert_eq!(
+            daemon.from_user(UserCommand::Resume(Target::Id(goblin))),
+            Err(Refusal::Alive(goblin))
+        );
 
         daemon.exited(&goblin, exit());
         daemon
-            .command(&Author::User, Command::Resume(Target::Id(goblin)))
+            .from_actor(&orc, ActorCommand::Resume(Target::Id(goblin)))
             .expect("a dead actor resumes");
 
         let actor = find(&mut daemon, &goblin).expect("listed");
@@ -826,94 +785,77 @@ mod tests {
     fn only_an_orc_adopts_and_only_a_live_actor_outside_its_own_ancestry() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let middle = goblin(&mut daemon, orc, "middle");
-        let leaf = goblin(&mut daemon, middle, "leaf");
-        let plain = connected(&mut daemon, "plain", supervised(orc));
-        let dead = goblin(&mut daemon, orc, "dead");
+        let middle = goblin(&mut daemon, &orc, "middle");
+        let leaf = goblin(&mut daemon, &middle, "leaf");
+        let plain = connected(&mut daemon, &orc, "plain", repo(), Caps::default());
+        let dead = goblin(&mut daemon, &orc, "dead");
         daemon.exited(&dead, exit());
         let stray = orc_peer(&mut daemon);
-        let force_push = Caps {
-            force_push: true,
-            ..Caps::default()
-        };
 
         let cases = [
-            (
-                "itself",
-                Author::Actor(leaf),
-                leaf,
-                Caps::default(),
-                Err(Refusal::Cycle),
-            ),
+            ("itself", leaf, leaf, Caps::default(), Err(Refusal::Cycle)),
             (
                 "its parent",
-                Author::Actor(leaf),
+                leaf,
                 middle,
                 Caps::default(),
                 Err(Refusal::Cycle),
             ),
             (
                 "its grandparent",
-                Author::Actor(leaf),
+                leaf,
                 orc,
                 Caps::default(),
                 Err(Refusal::Cycle),
             ),
             (
                 "a dead actor",
-                Author::Actor(orc),
+                orc,
                 dead,
                 Caps::default(),
                 Err(Refusal::Dead(dead)),
             ),
             (
-                "as the user",
-                Author::User,
-                stray,
-                Caps::default(),
-                Err(Refusal::NotAnActor),
-            ),
-            (
-                "a free actor, as a goblin without subagents",
-                Author::Actor(plain),
+                "a root, as a goblin without subagents",
+                plain,
                 stray,
                 Caps::default(),
                 Err(Refusal::NoSubagents),
             ),
             (
                 "another's goblin, as a goblin without subagents",
-                Author::Actor(plain),
+                plain,
                 leaf,
                 Caps::default(),
                 Err(Refusal::NoSubagents),
             ),
             (
                 "granting caps it lacks",
-                Author::Actor(middle),
+                middle,
                 stray,
-                force_push.clone(),
+                with_force_push(),
                 Err(Refusal::CapsExceeded),
             ),
             (
-                "a free actor, as a goblin with subagents",
-                Author::Actor(middle),
+                "a root, as a goblin with subagents",
+                middle,
                 stray,
                 Caps::default(),
                 Ok(Response::Done),
             ),
             (
-                "another's goblin, as a free actor",
-                Author::Actor(orc),
+                "another's goblin, as a root",
+                orc,
                 leaf,
-                force_push,
+                with_force_push(),
                 Ok(Response::Done),
             ),
         ];
 
         for (case, by, actor, caps, expected) in cases {
-            let adopted = daemon.command(
+            let adopted = daemon.from_actor(
                 &by,
-                Command::Adopt {
+                ActorCommand::Adopt {
                     actor: Target::Id(actor),
                     caps,
                 },
@@ -929,21 +871,25 @@ mod tests {
         let stray = orc_peer(&mut daemon);
 
         daemon
-            .command(
-                &Author::Actor(orc),
-                Command::Adopt {
+            .from_actor(
+                &orc,
+                ActorCommand::Adopt {
                     actor: Target::Id(stray),
                     caps: Caps::default(),
                 },
             )
             .expect("the adopt succeeds");
         daemon
-            .command(&Author::Actor(stray), Command::Free(Target::Id(stray)))
+            .from_actor(&stray, ActorCommand::Free(Target::Id(stray)))
             .expect("an actor frees itself");
 
+        let adopted = Supervision::Supervised {
+            parent: orc,
+            caps: Caps::default(),
+        };
         assert_eq!(
             daemon.host().supervisions_to(&stray),
-            [Supervision::Free, supervised(orc), Supervision::Free]
+            [Supervision::Free, adopted, Supervision::Free]
         );
         assert_eq!(
             daemon.host().bodies_to(&stray),
@@ -967,14 +913,18 @@ mod tests {
         for (case, by, expected) in cases {
             let mut daemon = new_daemon();
             let orc = orc(&mut daemon, 1);
-            let middle = goblin(&mut daemon, orc, "middle");
-            let leaf = goblin(&mut daemon, middle, "leaf");
+            let middle = goblin(&mut daemon, &orc, "middle");
+            let leaf = goblin(&mut daemon, &middle, "leaf");
             let stranger = orc_peer(&mut daemon);
 
-            let by = by.map_or(Author::User, |n| {
-                Author::Actor([orc, middle, leaf, stranger][n])
-            });
-            let closed = daemon.command(&by, Command::Close(Target::Id(leaf)));
+            let close = Target::Id(leaf);
+            let closed = match by {
+                None => daemon.from_user(UserCommand::Close(close)),
+                Some(n) => daemon.from_actor(
+                    &[orc, middle, leaf, stranger][n],
+                    ActorCommand::Close(close),
+                ),
+            };
             assert_eq!((case, closed), (case, expected));
         }
     }
@@ -983,23 +933,18 @@ mod tests {
     fn close_stops_goblins_bottom_up_and_removes_only_owned_workspaces() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let owner = try_spawn(
+        let owner = connected(
             &mut daemon,
-            &Author::User,
+            &orc,
             "owner",
-            Folder::NewWorkspace {
-                from: PathBuf::from("/code/repo"),
-            },
-            with_subagents(orc),
-        )
-        .expect("the spawn succeeds");
-        let hello = daemon.host().hello(&owner);
-        daemon.connected(hello);
-        let reader = goblin(&mut daemon, owner, "reader");
+            new_workspace(),
+            with_subagents(),
+        );
+        let reader = goblin(&mut daemon, &owner, "reader");
         let before = daemon.host().effects().len();
 
         daemon
-            .command(&Author::User, Command::Close(Target::Id(orc)))
+            .from_user(UserCommand::Close(Target::Id(orc)))
             .expect("the user closes anything");
 
         let expected = [
@@ -1013,7 +958,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pi_the_daemon_did_not_start_registers_as_free_in_its_folder() {
+    fn a_pi_the_daemon_did_not_start_registers_as_a_root_in_its_folder() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
 

@@ -21,14 +21,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::actor::{Actor, ActorId, Name, NvimServer, SessionFile, Supervision};
-use crate::command::Command;
+use crate::command::{ActorCommand, UserCommand};
 use crate::message::{Envelope, MessageId, Outcome};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Opening {
     Pi(Hello),
-    Command(Command),
+    Command(UserCommand),
 }
 
 /// Who a pi is. A pi that `dnd` didn't start registers as a free actor in a borrowed folder.
@@ -49,7 +49,7 @@ pub enum PiLine {
     Accepted(MessageId),
     Consumed(MessageId),
     Settled(Outcome),
-    Command(Command),
+    Command(ActorCommand),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -79,7 +79,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::actor::{ActorId, NvimServer, SessionFile};
-    use crate::command::{Command, Target};
+    use crate::command::{ActorCommand, Target};
     use crate::message::{MessageId, Outgoing, WhenBusy};
 
     use super::{Hello, Opening, PiLine};
@@ -103,7 +103,7 @@ mod tests {
                 socket: PathBuf::from("/run/orc.pipe"),
             },
         });
-        let expected_send = PiLine::Command(Command::Send {
+        let expected_send = PiLine::Command(ActorCommand::Send {
             to: Target::Name("goblin-75".parse().expect("a valid name")),
             message: Outgoing {
                 id: MessageId::new("m1"),
@@ -125,10 +125,10 @@ mod tests {
     #[test]
     fn a_line_with_a_value_that_does_not_parse_is_refused() {
         let cases = [
-            ("can't contain whitespace", r#"{"command":{"free":"two words"}}"#.to_owned()),
+            ("can't contain whitespace", r#"{"command":{"close":"two words"}}"#.to_owned()),
             ("isn't an absolute path", format!(r#"{{"pi":{{"actor":"{UUID}","name":"orc","session":"sessions/orc.jsonl","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#)),
             ("UUID parsing failed", r#"{"pi":{"actor":"orc","name":"orc","session":"/s.jsonl","cwd":"/repo","nvim":{"socket":"/run/orc.pipe"}}}"#.to_owned()),
-            ("needs a provider", r#"{"command":{"spawn":{"name":"g","context":"fresh","folder":{"borrow":"/repo"},"supervision":"free","model":"claude","task":{"id":"m0","text":"t","when_busy":"steer"}}}}"#.to_owned()),
+            ("needs a provider", r#"{"command":{"start":{"name":"g","context":"fresh","folder":{"borrow":"/repo"},"model":"claude","task":{"id":"m0","text":"t","when_busy":"steer"}}}}"#.to_owned()),
             ("isn't a .jsonl file", format!(r#"{{"pi":{{"actor":"{UUID}","name":"orc","session":"/sessions/orc","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#)),
         ];
 

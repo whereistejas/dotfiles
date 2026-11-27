@@ -1,9 +1,13 @@
-//! What a client asks the daemon to do.
+//! What the user and the actors ask the daemon to do.
 //!
-//! [`Spawn`] makes a new actor from a [`Context`] (a fork pi wrote, or nothing) in a [`Folder`]
-//! (borrowed, or a new jj workspace), under a [`Supervision`]. The rest act on existing actors,
-//! each named by a [`Target`]: [`Command::Resume`] restarts a dead one without touching its edge,
-//! while [`Command::Adopt`] and [`Command::Free`] change only the edge.
+//! The actors form a forest. The user starts roots with [`UserCommand::Start`]; an Orc, a root or
+//! a goblin with the `subagents` cap, adds a child under itself with [`ActorCommand::Spawn`] and
+//! moves another actor under itself with [`ActorCommand::Adopt`]. [`ActorCommand::Free`] cuts the
+//! edge above an actor. Nothing places an actor under someone other than the caller, and the user
+//! never changes an edge. Both name existing actors by a [`Target`].
+//!
+//! A [`Spawn`] says what to start: a [`Context`] (a fork pi wrote, or nothing) in a [`Folder`]
+//! (borrowed, or a new jj workspace).
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -13,23 +17,17 @@ use std::str::FromStr;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::actor::{ActorId, Caps, Name, NameError, SessionFile, Supervision};
+use crate::actor::{ActorId, Caps, Name, NameError, SessionFile};
 use crate::message::Outgoing;
 
+/// What the user asks through servery.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Command {
-    Spawn(Spawn),
+pub enum UserCommand {
+    /// Starts a new root.
+    Start(Spawn),
     /// Restarts a dead actor's nvim and pi in its folder. Its parent stays as it was.
     Resume(Target),
-    /// Makes a live actor the caller's goblin, under `caps` from its next tool call.
-    Adopt {
-        actor: Target,
-        caps: Caps,
-    },
-    /// Cuts the actor's edge to its parent and lifts its policy from its next tool call. Only its
-    /// parent or the actor itself may.
-    Free(Target),
     Send {
         to: Target,
         message: Outgoing,
@@ -38,6 +36,36 @@ pub enum Command {
     List,
     /// Closes the actor's goblins, bottom-up, then stops the actor and removes its workspace if it
     /// owns one.
+    Close(Target),
+}
+
+/// What an actor asks through its pi. The caller is the actor that said hello on the connection.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorCommand {
+    /// Starts a goblin under the caller, under `caps`.
+    Spawn {
+        #[serde(flatten)]
+        spawn: Spawn,
+        caps: Caps,
+    },
+    /// Moves a live actor, with its goblins, under the caller, under `caps` from its next tool
+    /// call.
+    Adopt {
+        actor: Target,
+        caps: Caps,
+    },
+    /// Cuts the edge above the actor and lifts its policy from its next tool call. Only its parent
+    /// or the actor itself may.
+    Free(Target),
+    Resume(Target),
+    Send {
+        to: Target,
+        message: Outgoing,
+    },
+    Peek(Target),
+    List,
+    /// Only an ancestor may.
     Close(Target),
 }
 
@@ -74,7 +102,6 @@ pub struct Spawn {
     pub name: Name,
     pub context: Context,
     pub folder: Folder,
-    pub supervision: Supervision,
     /// The caller's model when absent.
     pub model: Option<Model>,
     /// The first message, delivered once its pi connects.

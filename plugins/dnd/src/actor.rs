@@ -221,10 +221,9 @@ impl Actor {
 }
 
 impl Actor {
-    pub fn free(&mut self, by: &Author) -> Result<(), CannotFree> {
-        match by {
-            Author::Actor(id) if *id == self.id || self.parent() == Some(id) => {}
-            Author::User | Author::Actor(_) => return Err(CannotFree),
+    pub fn free(&mut self, by: &ActorId) -> Result<(), CannotFree> {
+        if *by != self.id && self.parent() != Some(by) {
+            return Err(CannotFree);
         }
 
         self.supervision = Supervision::Free;
@@ -261,7 +260,7 @@ impl Actor {
     }
 }
 
-/// Only an actor's parent, or the actor itself, may free it; not the user.
+/// Only an actor's parent, or the actor itself, may free it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CannotFree;
 
@@ -355,7 +354,7 @@ pub(crate) mod tests {
 
     use uuid::Uuid;
 
-    use super::{Actor, ActorId, Author, Caps, NvimServer, Place, SessionFile, Supervision, Tools};
+    use super::{Actor, ActorId, Caps, NvimServer, Place, SessionFile, Supervision, Tools};
 
     pub(crate) fn id(n: u128) -> ActorId {
         ActorId::from(Uuid::from_u128(n))
@@ -463,10 +462,9 @@ pub(crate) mod tests {
     #[test]
     fn only_its_parent_or_itself_frees_an_actor() {
         let cases = [
-            ("the user", Author::User, false),
-            ("its parent", Author::Actor(id(1)), true),
-            ("itself", Author::Actor(id(2)), true),
-            ("a stranger", Author::Actor(id(3)), false),
+            ("its parent", id(1), true),
+            ("itself", id(2), true),
+            ("a stranger", id(3), false),
         ];
 
         for (case, by, frees) in cases {
