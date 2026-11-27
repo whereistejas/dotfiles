@@ -187,6 +187,30 @@ impl Actor {
         &self.id
     }
 
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    pub fn session(&self) -> &SessionFile {
+        &self.session
+    }
+
+    pub fn place(&self) -> &Place {
+        &self.place
+    }
+
+    pub fn nvim(&self) -> &NvimServer {
+        &self.nvim
+    }
+
+    pub fn supervision(&self) -> &Supervision {
+        &self.supervision
+    }
+
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
     /// `None` for a free actor.
     pub fn parent(&self) -> Option<&ActorId> {
         match &self.supervision {
@@ -209,6 +233,31 @@ impl Actor {
 
     pub fn adopt(&mut self, parent: ActorId, caps: Caps) {
         self.supervision = Supervision::Supervised { parent, caps };
+    }
+}
+
+impl Actor {
+    /// Its pi said hello.
+    pub fn connect(&mut self) {
+        todo!()
+    }
+
+    /// Its pi took a message and is running.
+    pub fn run(&mut self) {
+        todo!()
+    }
+
+    pub fn settle(&mut self) {
+        todo!()
+    }
+
+    pub fn die(&mut self, exit: Exit) {
+        todo!()
+    }
+
+    /// A resume launched it again, in a new nvim server.
+    pub fn restart(&mut self, nvim: NvimServer) {
+        todo!()
     }
 }
 
@@ -267,6 +316,14 @@ pub struct Caps {
     pub tools: Tools,
 }
 
+impl Caps {
+    /// Whether an actor with these caps may grant `granted` to a goblin: it can't grant what it
+    /// lacks.
+    pub fn covers(&self, granted: &Caps) -> bool {
+        todo!()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tools {
@@ -298,7 +355,7 @@ pub(crate) mod tests {
 
     use uuid::Uuid;
 
-    use super::{Actor, ActorId, Author, Caps, NvimServer, Place, SessionFile, Supervision};
+    use super::{Actor, ActorId, Author, Caps, NvimServer, Place, SessionFile, Supervision, Tools};
 
     pub(crate) fn id(n: u128) -> ActorId {
         ActorId::from(Uuid::from_u128(n))
@@ -340,6 +397,66 @@ pub(crate) mod tests {
 
         for (input, parses) in cases {
             assert_eq!((input, input.parse::<ActorId>().is_ok()), (input, parses));
+        }
+    }
+
+    #[test]
+    fn a_goblin_grants_only_caps_it_has() {
+        let only =
+            |tools: &[&str]| Tools::Only(tools.iter().map(|&tool| tool.to_owned()).collect());
+        let caps = |force_push, subagents, tools| Caps {
+            force_push,
+            subagents,
+            tools,
+        };
+
+        let cases = [
+            (
+                "nothing from nothing",
+                caps(false, false, Tools::All),
+                caps(false, false, Tools::All),
+                true,
+            ),
+            (
+                "force-push it lacks",
+                caps(false, true, Tools::All),
+                caps(true, false, Tools::All),
+                false,
+            ),
+            (
+                "subagents it lacks",
+                caps(true, false, Tools::All),
+                caps(false, true, Tools::All),
+                false,
+            ),
+            (
+                "less than it has",
+                caps(true, true, Tools::All),
+                caps(false, false, only(&["read"])),
+                true,
+            ),
+            (
+                "all tools from a few",
+                caps(false, false, only(&["read"])),
+                caps(false, false, Tools::All),
+                false,
+            ),
+            (
+                "a subset of its tools",
+                caps(false, false, only(&["read", "bash"])),
+                caps(false, false, only(&["read"])),
+                true,
+            ),
+            (
+                "a tool it lacks",
+                caps(false, false, only(&["read"])),
+                caps(false, false, only(&["bash"])),
+                false,
+            ),
+        ];
+
+        for (case, own, granted, covers) in cases {
+            assert_eq!((case, own.covers(&granted)), (case, covers));
         }
     }
 

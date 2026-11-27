@@ -13,6 +13,12 @@ the global `AGENTS.md`. This file adds what is specific to dnd.
 Run `cargo test` from this folder. Each module keeps its tests in a `#[cfg(test)] mod tests` at
 its end.
 
+- A feature lands in two commits. The first holds its tests and the types, traits and signatures
+  they need, with `todo!()` bodies, and every new test fails at a `todo!()`. The second holds the
+  implementation.
+- `Daemon` reaches the world only through `Host`. Its tests use `FakeHost` in `daemon.rs`,
+  which records the calls, and assert on those.
+
 - A test states one invariant, and its name says it as a sentence:
   `only_a_request_gets_a_reply`, `only_a_supervised_actor_reports`.
 - Table-drive related cases, and compare a tuple that includes the case's input so a failure

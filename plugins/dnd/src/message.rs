@@ -171,6 +171,18 @@ impl Envelope {
         }
     }
 
+    pub fn id(&self) -> &MessageId {
+        &self.id
+    }
+
+    pub fn from(&self) -> &Sender {
+        &self.from
+    }
+
+    pub fn to(&self) -> &ActorId {
+        &self.to
+    }
+
     pub fn body(&self) -> &Body {
         &self.body
     }

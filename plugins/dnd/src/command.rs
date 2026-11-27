@@ -39,8 +39,6 @@ pub enum Command {
     /// Closes the actor's goblins, bottom-up, then stops the actor and removes its workspace if it
     /// owns one.
     Close(Target),
-    /// Moves the user's nvim UI to the actor's nvim server.
-    Switch(Target),
 }
 
 /// An actor as a client names it: by its id when the text is a UUID, else by its name. The daemon
@@ -79,8 +77,8 @@ pub struct Spawn {
     pub supervision: Supervision,
     /// The caller's model when absent.
     pub model: Option<Model>,
-    /// The first input, from the parent.
-    pub task: String,
+    /// The first message, delivered once its pi connects.
+    pub task: Outgoing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

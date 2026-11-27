@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::actor::{Actor, ActorId, NvimServer, SessionFile, Supervision};
+use crate::actor::{Actor, ActorId, Name, NvimServer, SessionFile, Supervision};
 use crate::command::Command;
 use crate::message::{Envelope, MessageId, Outcome};
 
@@ -35,6 +35,8 @@ pub enum Opening {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Hello {
     pub actor: ActorId,
+    /// The session's name in pi, which the extension sets if the user didn't.
+    pub name: Name,
     pub session: SessionFile,
     pub cwd: PathBuf,
     pub nvim: NvimServer,
@@ -87,12 +89,13 @@ mod tests {
     #[test]
     fn a_pi_opens_with_hello_then_sends_commands() {
         let hello = format!(
-            r#"{{"pi":{{"actor":"{UUID}","session":"/sessions/orc.jsonl","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#
+            r#"{{"pi":{{"actor":"{UUID}","name":"orc","session":"/sessions/orc.jsonl","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#
         );
         let send = r#"{"command":{"send":{"to":"goblin-75","message":{"id":"m1","text":"skip the tests","when_busy":"steer"}}}}"#;
 
         let expected_hello = Opening::Pi(Hello {
             actor: ActorId::from(Uuid::parse_str(UUID).expect("a valid uuid")),
+            name: "orc".parse().expect("a valid name"),
             session: SessionFile::try_from(PathBuf::from("/sessions/orc.jsonl"))
                 .expect("an absolute .jsonl path"),
             cwd: PathBuf::from("/repo"),
@@ -123,10 +126,10 @@ mod tests {
     fn a_line_with_a_value_that_does_not_parse_is_refused() {
         let cases = [
             ("can't contain whitespace", r#"{"command":{"free":"two words"}}"#.to_owned()),
-            ("isn't an absolute path", format!(r#"{{"pi":{{"actor":"{UUID}","session":"sessions/orc.jsonl","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#)),
-            ("UUID parsing failed", r#"{"pi":{"actor":"orc","session":"/s.jsonl","cwd":"/repo","nvim":{"socket":"/run/orc.pipe"}}}"#.to_owned()),
-            ("needs a provider", r#"{"command":{"spawn":{"name":"g","context":"fresh","folder":{"borrow":"/repo"},"supervision":"free","model":"claude","task":"t"}}}"#.to_owned()),
-            ("isn't a .jsonl file", format!(r#"{{"pi":{{"actor":"{UUID}","session":"/sessions/orc","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#)),
+            ("isn't an absolute path", format!(r#"{{"pi":{{"actor":"{UUID}","name":"orc","session":"sessions/orc.jsonl","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#)),
+            ("UUID parsing failed", r#"{"pi":{"actor":"orc","name":"orc","session":"/s.jsonl","cwd":"/repo","nvim":{"socket":"/run/orc.pipe"}}}"#.to_owned()),
+            ("needs a provider", r#"{"command":{"spawn":{"name":"g","context":"fresh","folder":{"borrow":"/repo"},"supervision":"free","model":"claude","task":{"id":"m0","text":"t","when_busy":"steer"}}}}"#.to_owned()),
+            ("isn't a .jsonl file", format!(r#"{{"pi":{{"actor":"{UUID}","name":"orc","session":"/sessions/orc","cwd":"/repo","nvim":{{"socket":"/run/orc.pipe"}}}}}}"#)),
         ];
 
         for (reason, line) in cases {
