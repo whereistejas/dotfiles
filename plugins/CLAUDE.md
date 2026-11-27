@@ -1,9 +1,11 @@
 # Plugins
 
-Local Neovim plugins and pi extensions, one per folder. The dotfiles repo
+Local Neovim plugins and pi extensions, one per folder, and `dnd`, the Rust orchestrator
+for pi sessions. The dotfiles repo
 loads them from here: Neovim plugins through `rtp:prepend` in `config/nvim/init.lua`,
 pi extensions through the `extensions` list in `config/pi/agent/settings.json`. Each
-plugin's own `CLAUDE.md` adds what is specific to it, including how to run its tests.
+plugin's own `CLAUDE.md` (`AGENTS.md` for `dnd`) adds what is specific to it, including how
+to run its tests.
 
 ## Tests first
 
@@ -23,6 +25,8 @@ A repo without a test suite gets one in the first change that needs it:
   - syntax that needs compiling: parameter properties, `enum`, `namespace`
 
   Keep the logic worth testing in modules free of both.
+- **Rust**: a `#[cfg(test)] mod tests` at the end of each module, run with `cargo test`.
+  `dnd/` is the model to copy.
 
 ## Code hygiene
 

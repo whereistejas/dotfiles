@@ -1,0 +1,56 @@
+# dnd
+
+The orchestrator for pi actors: each actor is a pi session, the nvim server its terminal runs in,
+and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
+between them; pi, servery.nvim and the `dnd` CLI are its clients. Today the crate holds only the
+types.
+
+The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`, and the Rust rules in
+the global `AGENTS.md`. This file adds what is specific to dnd.
+
+## Tests
+
+Run `cargo test` from this folder. Each module keeps its tests in a `#[cfg(test)] mod tests` at
+its end.
+
+- A test states one invariant, and its name says it as a sentence:
+  `only_a_request_gets_a_reply`, `only_a_supervised_actor_reports`.
+- Table-drive related cases, and compare a tuple that includes the case's input so a failure
+  names it: `assert_eq!((input, observed), (input, expected))`.
+- Tests set only what they exercise and reuse the module's builders, like `goblin_of` in
+  `message.rs`.
+
+## Types
+
+- Parse, don't validate. Strings and paths from outside (the CLI, the wire, pi) become types
+  through `FromStr` or `TryFrom`, once, at the boundary: `Name`, `SessionFile`, `Model`.
+- A type with rules keeps its fields private, and its constructors are the rules: an `Envelope`
+  can only be made by `Envelope::address`, `reply_to`, `report`, `down` or `notice`. A plain
+  record with no rules has public fields and no methods: `Caps`, `Workspace`.
+- A struct whose fields constrain each other is an enum. When one field decides which others mean
+  anything, or can be computed from them, give each variant only its own fields and derive the
+  rest with a method. Signs: an `unreachable!` on a combination of fields, a `bool` or `Option`
+  that switches other fields on, parallel maps keyed by one id.
+- Match enums exhaustively. On non-enum inputs, an unknown value must not silently map to a real
+  variant.
+- Keep visibility as narrow as callers need. Do not widen it for tests.
+
+## Style
+
+Borrowed from another project's `CLAUDE.md`, on top of the global Rust rules.
+
+- Split inherent impl blocks by concern (construction, parsing, querying, mutation); keep trait
+  impls separate and avoid gratuitous one-method blocks.
+- Imports go at module scope, including tests. After `super`, a last group imports through
+  `self`.
+- Import a module's own submodules through `self::`, never through `crate::` and the module's own
+  path.
+- Re-export only at a crate boundary; otherwise import items from their defining module.
+- Derive `Default` for natural empty values rather than defining `NONE` constants.
+- A module's `//!` doc maps its collaborating types and changes with them, using intra-doc links
+  and a diagram where useful.
+- A module with a folder lives in `<name>/mod.rs`; leaf modules use `<name>.rs`.
+- Order module declarations, the test module, then crate-boundary re-exports, separated by blank
+  lines.
+- Explain non-obvious dependencies and features. Test-only dependencies go in
+  `[dev-dependencies]`. Commit `Cargo.lock`.
