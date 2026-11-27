@@ -2,8 +2,9 @@
 
 The orchestrator for pi actors: each actor is a pi session, the nvim server its terminal runs in,
 and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
-between them; pi, servery.nvim and the `dnd` CLI are its clients. Today the crate holds only the
-types.
+between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and
+servery.nvim are its clients, and talk to it over its socket. Today the crate holds the types and
+the daemon core's tests, with `todo!()` where the implementation goes.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`, and the Rust rules in
 the global `AGENTS.md`. This file adds what is specific to dnd.
@@ -28,7 +29,7 @@ its end.
 
 ## Types
 
-- Parse, don't validate. Strings and paths from outside (the CLI, the wire, pi) become types
+- Parse, don't validate. Strings and paths from outside (the socket, pi, servery) become types
   through `FromStr` or `TryFrom`, once, at the boundary: `Name`, `SessionFile`, `Model`.
 - A type with rules keeps its fields private, and its constructors are the rules: an `Envelope`
   can only be made by `Envelope::address`, `reply_to`, `report`, `down` or `notice`. A plain

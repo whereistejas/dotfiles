@@ -1,10 +1,10 @@
-//! The lines on `dnd.sock`, one JSON value each once a serialiser is chosen.
+//! The lines on `dnd.sock`.
 //!
-//! The first line on a connection is an [`Opening`]. The CLI or servery sends one command for the
-//! user as [`Opening::Command`] and reads one [`Response`]. A pi says [`Opening::Pi`] and keeps the
-//! connection open; its commands come from the actor that said hello, so an actor can't pass itself
-//! off as the user or another actor: it sends [`PiLine`]s, and the daemon pushes [`DaemonLine`]s, delivering
-//! messages and changes to its supervision.
+//! The lines on a connection are JSON. The first is an [`Opening`]. servery sends one command for
+//! the user as [`Opening::Command`] and reads one [`Response`]. A pi says [`Opening::Pi`] and keeps
+//! the connection open: it sends [`PiLine`]s, and the daemon pushes [`DaemonLine`]s, delivering
+//! messages and changes to its supervision. A pi's commands come from the actor that said hello,
+//! so an actor can't pass itself off as the user or another actor.
 //!
 //! ```text
 //!  pi                           daemon

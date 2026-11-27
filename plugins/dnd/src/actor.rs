@@ -41,7 +41,7 @@ impl FromStr for ActorId {
     }
 }
 
-/// Who can command the daemon: the user through the CLI or servery, or an actor through its pi.
+/// Who can command the daemon: the user through servery, or an actor through its pi.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Author {
     User,
