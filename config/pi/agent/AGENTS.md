@@ -32,7 +32,7 @@ Ask for explicit confirmation before you:
 - Modify or delete any file or folder
 - Modify anything outside the current working directory
 - Run destructive shell commands (`rm -rf`, `dd`, etc.)
-- Push (except as allowed under Code style → commits), force-push, or rewrite history
+- Push or force-push (except as allowed under Code style → commits), or rewrite history
   (plain commits are fine)
 - Touch `.git` or `.jj` internals
 - Install global packages or modify shell rc files
@@ -70,6 +70,9 @@ project or a known directory.
   change per commit. Before starting the work, confirm once with me that pushing as you
   go is OK for this task; after that, push each commit without asking again. Force-push
   and history rewrites still need explicit confirmation
+  - A goblin supervised by an Orc has nobody to ask: it pushes its commits and creates or
+    updates MRs without confirming, and force-pushes only when its Orc granted it that.
+    Once freed, it's attended like any session and the rules above apply
 
 ### Rust
 
