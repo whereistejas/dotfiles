@@ -97,7 +97,7 @@ pub enum Refusal {
     Alive(ActorId),
     /// An actor can't adopt itself or one of its ancestors.
     Cycle,
-    /// A supervised actor needs the `subagents` cap to spawn or adopt.
+    /// Only an Orc spawns or adopts: a free actor, or a goblin with the `subagents` cap.
     NoSubagents,
     /// A supervised actor can't grant caps it lacks.
     CapsExceeded,
@@ -823,56 +823,99 @@ mod tests {
     }
 
     #[test]
-    fn an_actor_adopts_only_a_live_actor_outside_its_own_ancestry() {
+    fn only_an_orc_adopts_and_only_a_live_actor_outside_its_own_ancestry() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
         let middle = goblin(&mut daemon, orc, "middle");
         let leaf = goblin(&mut daemon, middle, "leaf");
+        let plain = connected(&mut daemon, "plain", supervised(orc));
         let dead = goblin(&mut daemon, orc, "dead");
         daemon.exited(&dead, exit());
         let stray = orc_peer(&mut daemon);
+        let force_push = Caps {
+            force_push: true,
+            ..Caps::default()
+        };
 
         let cases = [
-            ("itself", Author::Actor(leaf), leaf, Err(Refusal::Cycle)),
+            (
+                "itself",
+                Author::Actor(leaf),
+                leaf,
+                Caps::default(),
+                Err(Refusal::Cycle),
+            ),
             (
                 "its parent",
                 Author::Actor(leaf),
                 middle,
+                Caps::default(),
                 Err(Refusal::Cycle),
             ),
             (
                 "its grandparent",
                 Author::Actor(leaf),
                 orc,
+                Caps::default(),
                 Err(Refusal::Cycle),
             ),
             (
                 "a dead actor",
                 Author::Actor(orc),
                 dead,
+                Caps::default(),
                 Err(Refusal::Dead(dead)),
             ),
-            ("as the user", Author::User, stray, Err(Refusal::NotAnActor)),
             (
-                "a free actor",
-                Author::Actor(orc),
+                "as the user",
+                Author::User,
                 stray,
+                Caps::default(),
+                Err(Refusal::NotAnActor),
+            ),
+            (
+                "a free actor, as a goblin without subagents",
+                Author::Actor(plain),
+                stray,
+                Caps::default(),
+                Err(Refusal::NoSubagents),
+            ),
+            (
+                "another's goblin, as a goblin without subagents",
+                Author::Actor(plain),
+                leaf,
+                Caps::default(),
+                Err(Refusal::NoSubagents),
+            ),
+            (
+                "granting caps it lacks",
+                Author::Actor(middle),
+                stray,
+                force_push.clone(),
+                Err(Refusal::CapsExceeded),
+            ),
+            (
+                "a free actor, as a goblin with subagents",
+                Author::Actor(middle),
+                stray,
+                Caps::default(),
                 Ok(Response::Done),
             ),
             (
-                "another's goblin",
+                "another's goblin, as a free actor",
                 Author::Actor(orc),
                 leaf,
+                force_push,
                 Ok(Response::Done),
             ),
         ];
 
-        for (case, by, actor, expected) in cases {
+        for (case, by, actor, caps, expected) in cases {
             let adopted = daemon.command(
                 &by,
                 Command::Adopt {
                     actor: Target::Id(actor),
-                    caps: Caps::default(),
+                    caps,
                 },
             );
             assert_eq!((case, adopted), (case, expected));
