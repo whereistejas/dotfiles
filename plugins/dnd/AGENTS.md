@@ -4,7 +4,8 @@ The orchestrator for pi actors: each actor is a pi session, the nvim server its 
 and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
 between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and
 servery.nvim are its clients, and talk to it over its socket. Today the crate holds the types and
-the daemon core's tests, with `todo!()` where the implementation goes.
+the daemon core (`Daemon`), tested against a fake `Host`; the real `Host`, the socket loop and the
+binary are still to come.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`, and the Rust rules in
 the global `AGENTS.md`. This file adds what is specific to dnd.

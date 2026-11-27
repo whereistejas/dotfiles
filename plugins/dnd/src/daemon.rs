@@ -21,11 +21,13 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
-use crate::actor::{Actor, ActorId, CannotFree, Exit, Name};
-use crate::command::{ActorCommand, Target, UserCommand};
-use crate::host::{Host, HostError};
-use crate::message::{MessageId, Outcome, Tracked};
-use crate::wire::{Hello, Response};
+use crate::actor::{
+    Actor, ActorId, Author, CannotFree, Caps, Exit, Name, Place, Status, Supervision,
+};
+use crate::command::{ActorCommand, Folder, Spawn, Target, UserCommand};
+use crate::host::{Host, HostError, Launch};
+use crate::message::{Body, Delivery, Envelope, MessageId, Notice, Outcome, Outgoing, Tracked};
+use crate::wire::{DaemonLine, Hello, Response};
 
 pub struct Daemon<H> {
     host: H,
@@ -53,36 +55,430 @@ impl<H: Host> Daemon<H> {
 
 impl<H: Host> Daemon<H> {
     pub fn from_user(&mut self, command: UserCommand) -> Result<Response, Refusal> {
-        todo!()
+        match command {
+            UserCommand::Start(spawn) => self.spawn(spawn, Supervision::Free, Author::User),
+            UserCommand::Resume(target) => self.resume(&target),
+            UserCommand::Send { to, message } => self.send(&to, message, Author::User),
+            UserCommand::Peek(target) => self.peek(&target),
+            UserCommand::List => Ok(Response::Actors(self.actors.values().cloned().collect())),
+            UserCommand::Close(target) => {
+                let id = self.resolve(&target)?;
+                self.close(&id)
+            }
+        }
     }
 
     pub fn from_actor(&mut self, by: &ActorId, command: ActorCommand) -> Result<Response, Refusal> {
-        todo!()
+        if !self.actors.contains_key(by) {
+            return Err(Refusal::NoSuchActor(Target::Id(*by)));
+        }
+
+        match command {
+            ActorCommand::Spawn { spawn, caps } => {
+                self.may_grant(by, &caps)?;
+                self.spawn(
+                    spawn,
+                    Supervision::Supervised { parent: *by, caps },
+                    Author::Actor(*by),
+                )
+            }
+            ActorCommand::Adopt { actor, caps } => self.adopt(by, &actor, caps),
+            ActorCommand::Free(target) => self.free(by, &target),
+            ActorCommand::Resume(target) => self.resume(&target),
+            ActorCommand::Send { to, message } => self.send(&to, message, Author::Actor(*by)),
+            ActorCommand::Peek(target) => self.peek(&target),
+            ActorCommand::List => Ok(Response::Actors(self.actors.values().cloned().collect())),
+            ActorCommand::Close(target) => {
+                let id = self.resolve(&target)?;
+                if !self.ancestors(&id).contains(by) {
+                    return Err(Refusal::NotAncestor);
+                }
+                self.close(&id)
+            }
+        }
+    }
+}
+
+impl<H: Host> Daemon<H> {
+    fn spawn(
+        &mut self,
+        spawn: Spawn,
+        supervision: Supervision,
+        from: Author,
+    ) -> Result<Response, Refusal> {
+        let Spawn {
+            name,
+            context,
+            folder,
+            model,
+            task,
+        } = spawn;
+        if self.actors.values().any(|actor| *actor.name() == name) {
+            return Err(Refusal::NameTaken(name));
+        }
+
+        let place = match folder {
+            Folder::Borrow(dir) => Place::Borrowed(dir),
+            Folder::NewWorkspace { from } => Place::Owned(self.host.add_workspace(&from, &name)?),
+        };
+
+        let launched = self
+            .host
+            .session(&context, place.cwd())
+            .and_then(|(id, session)| {
+                let launch = Launch {
+                    actor: id,
+                    name: name.clone(),
+                    session,
+                    cwd: place.cwd().to_owned(),
+                    model,
+                };
+                let nvim = self.host.launch(&launch)?;
+                Ok((launch, nvim))
+            });
+        let (launch, nvim) = match launched {
+            Ok(launched) => launched,
+            Err(error) => return Err(self.undo_place(&place, error).into()),
+        };
+
+        let actor = Actor::new(launch.actor, name, launch.session, place, nvim, supervision);
+        let task = Envelope::address(task, from, &actor, self.host.now());
+        self.actors.insert(launch.actor, actor);
+        self.deliver(task);
+
+        Ok(Response::Spawned(launch.actor))
+    }
+
+    /// Removes a workspace a failed spawn added, keeping the error that failed it.
+    fn undo_place(&mut self, place: &Place, error: HostError) -> HostError {
+        match place {
+            Place::Borrowed(_) => error,
+            Place::Owned(workspace) => match self.host.remove_workspace(workspace) {
+                Ok(()) => error,
+                Err(removing) => HostError(format!(
+                    "{error}; removing its workspace failed too: {removing}"
+                )),
+            },
+        }
+    }
+
+    fn resume(&mut self, target: &Target) -> Result<Response, Refusal> {
+        let id = self.resolve(target)?;
+        let actor = &self.actors[&id];
+        if !matches!(actor.status(), Status::Dead(_)) {
+            return Err(Refusal::Alive(id));
+        }
+
+        let launch = Launch {
+            actor: id,
+            name: actor.name().clone(),
+            session: actor.session().clone(),
+            cwd: actor.place().cwd().to_owned(),
+            model: None,
+        };
+        let nvim = self.host.launch(&launch)?;
+        self.actor_mut(&id).restart(nvim);
+
+        Ok(Response::Done)
+    }
+
+    fn send(&mut self, to: &Target, message: Outgoing, from: Author) -> Result<Response, Refusal> {
+        let id = self.resolve(to)?;
+        let actor = &self.actors[&id];
+        if matches!(actor.status(), Status::Dead(_)) {
+            return Err(Refusal::Dead(id));
+        }
+
+        let envelope = Envelope::address(message, from, actor, self.host.now());
+        self.deliver(envelope);
+
+        Ok(Response::Done)
+    }
+
+    fn peek(&mut self, target: &Target) -> Result<Response, Refusal> {
+        let id = self.resolve(target)?;
+        let progress = self.host.peek(self.actors[&id].session())?;
+        Ok(Response::Progress(progress))
+    }
+
+    fn adopt(&mut self, by: &ActorId, target: &Target, caps: Caps) -> Result<Response, Refusal> {
+        let id = self.resolve(target)?;
+        if matches!(self.actors[&id].status(), Status::Dead(_)) {
+            return Err(Refusal::Dead(id));
+        }
+        if id == *by || self.ancestors(by).contains(&id) {
+            return Err(Refusal::Cycle);
+        }
+        self.may_grant(by, &caps)?;
+
+        let before = self.told_in_subtree(&id);
+        self.actor_mut(&id).adopt(*by, caps);
+        self.retell(before);
+        self.notify(&id, Notice::Adopted { by: *by });
+
+        Ok(Response::Done)
+    }
+
+    fn free(&mut self, by: &ActorId, target: &Target) -> Result<Response, Refusal> {
+        let id = self.resolve(target)?;
+
+        let before = self.told_in_subtree(&id);
+        self.actor_mut(&id).free(by)?;
+        self.retell(before);
+        self.notify(&id, Notice::Freed);
+
+        Ok(Response::Done)
+    }
+
+    /// Closes the actor's goblins deepest first, then the actor.
+    fn close(&mut self, id: &ActorId) -> Result<Response, Refusal> {
+        let mut doomed = self.descendants(id);
+        doomed.push(*id);
+
+        for id in doomed {
+            let actor = self
+                .actors
+                .remove(&id)
+                .expect("descendants are registered actors");
+            self.host.stop(actor.nvim())?;
+            match actor.place() {
+                Place::Borrowed(_) => {}
+                Place::Owned(workspace) => self.host.remove_workspace(workspace)?,
+            }
+            self.messages.retain(|tracked| *tracked.envelope.to() != id);
+        }
+
+        Ok(Response::Done)
     }
 }
 
 impl<H: Host> Daemon<H> {
     /// A pi connected. One the daemon didn't start registers as a free actor in its folder.
     pub fn connected(&mut self, hello: Hello) {
-        todo!()
+        let Hello {
+            actor: id,
+            name,
+            session,
+            cwd,
+            nvim,
+        } = hello;
+
+        self.actors
+            .entry(id)
+            .or_insert_with(|| {
+                Actor::new(
+                    id,
+                    name,
+                    session,
+                    Place::Borrowed(cwd),
+                    nvim,
+                    Supervision::Free,
+                )
+            })
+            .connect();
+
+        let supervision = self.told(&id);
+        self.host.push(&id, DaemonLine::Supervision(supervision));
+
+        let waiting = self
+            .messages
+            .iter()
+            .filter(|tracked| *tracked.envelope.to() == id && tracked.delivery == Delivery::Queued);
+        for tracked in waiting {
+            self.host
+                .push(&id, DaemonLine::Deliver(tracked.envelope.clone()));
+        }
     }
 
     pub fn accepted(&mut self, actor: &ActorId, message: &MessageId) {
-        todo!()
+        self.mark(actor, message, Delivery::Delivered);
+        if let Some(actor) = self.actors.get_mut(actor) {
+            actor.run();
+        }
     }
 
     pub fn consumed(&mut self, actor: &ActorId, message: &MessageId) {
-        todo!()
+        self.mark(actor, message, Delivery::Consumed);
     }
 
     /// A run ended: report to the parent and answer the requests the run consumed.
     pub fn settled(&mut self, actor: &ActorId, outcome: Outcome) {
-        todo!()
+        let Some(settled) = self.actors.get_mut(actor) else {
+            return;
+        };
+        settled.settle();
+
+        let owed: Vec<MessageId> = self
+            .messages
+            .iter()
+            .filter(|tracked| *tracked.envelope.to() == *actor && tracked.delivery == Delivery::Consumed)
+            .filter(|tracked| matches!(tracked.envelope.body(), Body::Request { .. }))
+            .map(|tracked| tracked.envelope.id().clone())
+            .filter(|request| !self.messages.iter().any(|tracked| matches!(tracked.envelope.body(), Body::Reply { re, .. } if re == request)))
+            .collect();
+        for request in owed {
+            let id = self.host.message_id();
+            let request = self
+                .messages
+                .iter()
+                .find(|tracked| *tracked.envelope.id() == request)
+                .expect("owed requests are tracked");
+            let reply = request
+                .envelope
+                .reply_to(id, outcome.clone(), self.host.now());
+            if let Some(reply) = reply {
+                self.deliver(reply);
+            }
+        }
+
+        let id = self.host.message_id();
+        if let Some(report) = Envelope::report(id, &self.actors[actor], outcome, self.host.now()) {
+            self.deliver(report);
+        }
     }
 
     /// The actor's pi or nvim died.
     pub fn exited(&mut self, actor: &ActorId, exit: Exit) {
-        todo!()
+        let Some(dead) = self.actors.get_mut(actor) else {
+            return;
+        };
+        dead.die(exit.clone());
+
+        let id = self.host.message_id();
+        if let Some(down) = Envelope::down(id, &self.actors[actor], exit, self.host.now()) {
+            self.deliver(down);
+        }
+    }
+}
+
+impl<H: Host> Daemon<H> {
+    fn resolve(&self, target: &Target) -> Result<ActorId, Refusal> {
+        let found = match target {
+            Target::Id(id) => self.actors.get(id),
+            Target::Name(name) => self.actors.values().find(|actor| actor.name() == name),
+        };
+        found
+            .map(|actor| *actor.id())
+            .ok_or_else(|| Refusal::NoSuchActor(target.clone()))
+    }
+
+    fn actor_mut(&mut self, id: &ActorId) -> &mut Actor {
+        self.actors
+            .get_mut(id)
+            .expect("resolved ids are registered actors")
+    }
+
+    /// Parent first, root last.
+    fn ancestors(&self, id: &ActorId) -> Vec<ActorId> {
+        let mut ancestors = Vec::new();
+        let mut current = self.actors.get(id).and_then(Actor::parent);
+        while let Some(parent) = current {
+            ancestors.push(*parent);
+            current = self.actors.get(parent).and_then(Actor::parent);
+        }
+        ancestors
+    }
+
+    /// Deepest first, so every goblin comes before its parent.
+    fn descendants(&self, id: &ActorId) -> Vec<ActorId> {
+        self.actors
+            .values()
+            .filter(|actor| actor.parent() == Some(id))
+            .flat_map(|child| {
+                let mut below = self.descendants(child.id());
+                below.push(*child.id());
+                below
+            })
+            .collect()
+    }
+
+    /// `None` for a root, which has every cap.
+    fn effective_caps(&self, id: &ActorId) -> Option<Caps> {
+        let actor = self.actors.get(id)?;
+        match actor.supervision() {
+            Supervision::Free => None,
+            Supervision::Supervised { parent, caps } => Some(match self.effective_caps(parent) {
+                Some(limit) => caps.within(&limit),
+                None => caps.clone(),
+            }),
+        }
+    }
+
+    /// The supervision the actor's pi enforces: its parent, under its effective caps.
+    fn told(&self, id: &ActorId) -> Supervision {
+        match (self.actors[id].parent(), self.effective_caps(id)) {
+            (Some(parent), Some(caps)) => Supervision::Supervised {
+                parent: *parent,
+                caps,
+            },
+            (None, _) | (_, None) => Supervision::Free,
+        }
+    }
+
+    fn told_in_subtree(&self, id: &ActorId) -> Vec<(ActorId, Supervision)> {
+        let mut subtree = self.descendants(id);
+        subtree.push(*id);
+        subtree.into_iter().map(|id| (id, self.told(&id))).collect()
+    }
+
+    /// Pushes the supervision of every actor whose supervision changed since `before`.
+    fn retell(&mut self, before: Vec<(ActorId, Supervision)>) {
+        for (id, was) in before {
+            let now = self.told(&id);
+            if now != was && self.actors[&id].is_connected() {
+                self.host.push(&id, DaemonLine::Supervision(now));
+            }
+        }
+    }
+
+    fn may_grant(&self, by: &ActorId, caps: &Caps) -> Result<(), Refusal> {
+        match self.effective_caps(by) {
+            None => Ok(()),
+            Some(own) if !own.subagents => Err(Refusal::NoSubagents),
+            Some(own) if !own.covers(caps) => Err(Refusal::CapsExceeded),
+            Some(_) => Ok(()),
+        }
+    }
+
+    fn notify(&mut self, id: &ActorId, notice: Notice) {
+        let envelope = Envelope::notice(
+            self.host.message_id(),
+            &self.actors[id],
+            notice,
+            self.host.now(),
+        );
+        self.deliver(envelope);
+    }
+
+    /// Tracks the envelope and pushes it if its recipient is connected. A message id already
+    /// tracked is not delivered again.
+    fn deliver(&mut self, envelope: Envelope) {
+        if self
+            .messages
+            .iter()
+            .any(|tracked| tracked.envelope.id() == envelope.id())
+        {
+            return;
+        }
+
+        let to = *envelope.to();
+        if self.actors.get(&to).is_some_and(Actor::is_connected) {
+            self.host.push(&to, DaemonLine::Deliver(envelope.clone()));
+        }
+        self.messages.push(Tracked {
+            envelope,
+            delivery: Delivery::Queued,
+        });
+    }
+
+    fn mark(&mut self, actor: &ActorId, message: &MessageId, delivery: Delivery) {
+        let tracked = self
+            .messages
+            .iter_mut()
+            .find(|tracked| tracked.envelope.to() == actor && tracked.envelope.id() == message);
+        if let Some(tracked) = tracked {
+            tracked.delivery = delivery;
+        }
     }
 }
 
@@ -640,11 +1036,15 @@ mod tests {
                 Caps::default(),
             ),
             (
-                "a root adopts its parent",
+                "a root adopts its parent, granting force-push",
                 other_orc,
                 ActorCommand::Adopt {
                     actor: Target::Id(middle),
-                    caps: with_subagents(),
+                    caps: Caps {
+                        force_push: true,
+                        subagents: true,
+                        ..Caps::default()
+                    },
                 },
                 with_force_push(),
             ),

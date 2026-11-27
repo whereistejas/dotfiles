@@ -17,14 +17,14 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// A pi session id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// A pi session id. pi's ids are UUIDv7, so their order is the order the sessions were made in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ActorId(Uuid);
 
@@ -239,25 +239,34 @@ impl Actor {
 impl Actor {
     /// Its pi said hello.
     pub fn connect(&mut self) {
-        todo!()
+        self.status = Status::Idle;
     }
 
     /// Its pi took a message and is running.
     pub fn run(&mut self) {
-        todo!()
+        self.status = Status::Running;
     }
 
     pub fn settle(&mut self) {
-        todo!()
+        self.status = Status::Idle;
     }
 
     pub fn die(&mut self, exit: Exit) {
-        todo!()
+        self.status = Status::Dead(exit);
     }
 
     /// A resume launched it again, in a new nvim server.
     pub fn restart(&mut self, nvim: NvimServer) {
-        todo!()
+        self.nvim = nvim;
+        self.status = Status::Starting;
+    }
+
+    /// Whether its pi is connected, so lines can be pushed to it.
+    pub fn is_connected(&self) -> bool {
+        match self.status {
+            Status::Idle | Status::Running => true,
+            Status::Starting | Status::Dead(_) => false,
+        }
     }
 }
 
@@ -282,6 +291,15 @@ pub enum Place {
     Borrowed(PathBuf),
     /// A jj workspace made for the actor. Closing the actor removes it.
     Owned(Workspace),
+}
+
+impl Place {
+    pub fn cwd(&self) -> &Path {
+        match self {
+            Self::Borrowed(dir) => dir,
+            Self::Owned(workspace) => &workspace.dir,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -324,12 +342,26 @@ impl Caps {
     /// Whether an actor with these caps may grant `granted` to a goblin: it can't grant what it
     /// lacks.
     pub fn covers(&self, granted: &Caps) -> bool {
-        todo!()
+        granted.within(self) == *granted
     }
 
     /// These caps, narrowed to what `limit` allows too.
     pub fn within(&self, limit: &Caps) -> Caps {
-        todo!()
+        let tools = match (&self.tools, &limit.tools) {
+            (Tools::All, Tools::All) => Tools::All,
+            (Tools::All, Tools::Only(tools)) | (Tools::Only(tools), Tools::All) => {
+                Tools::Only(tools.clone())
+            }
+            (Tools::Only(own), Tools::Only(allowed)) => {
+                Tools::Only(own.intersection(allowed).cloned().collect())
+            }
+        };
+
+        Caps {
+            force_push: self.force_push && limit.force_push,
+            subagents: self.subagents && limit.subagents,
+            tools,
+        }
     }
 }
 
