@@ -28,7 +28,7 @@ pub enum Command {
         caps: Caps,
     },
     /// Cuts the actor's edge to its parent and lifts its policy from its next tool call. Only its
-    /// parent or the user may.
+    /// parent or the actor itself may.
     Free(Target),
     Send {
         to: Target,

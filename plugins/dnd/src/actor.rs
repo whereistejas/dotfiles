@@ -221,10 +221,10 @@ impl Actor {
 }
 
 impl Actor {
-    pub fn free(&mut self, by: &Author) -> Result<(), NotParent> {
+    pub fn free(&mut self, by: &Author) -> Result<(), CannotFree> {
         match by {
-            Author::Actor(id) if self.parent() != Some(id) => return Err(NotParent),
-            Author::User | Author::Actor(_) => {}
+            Author::Actor(id) if *id == self.id || self.parent() == Some(id) => {}
+            Author::User | Author::Actor(_) => return Err(CannotFree),
         }
 
         self.supervision = Supervision::Free;
@@ -261,17 +261,17 @@ impl Actor {
     }
 }
 
-/// Only an actor's parent, or the user, may free it.
+/// Only an actor's parent, or the actor itself, may free it; not the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotParent;
+pub struct CannotFree;
 
-impl Display for NotParent {
+impl Display for CannotFree {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str("only an actor's parent or the user can free it")
+        f.write_str("only an actor's parent or the actor itself can free it")
     }
 }
 
-impl Error for NotParent {}
+impl Error for CannotFree {}
 
 /// The folder an actor works in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -461,18 +461,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_its_parent_or_the_user_frees_an_actor() {
+    fn only_its_parent_or_itself_frees_an_actor() {
         let cases = [
-            (Author::User, true),
-            (Author::Actor(id(1)), true),
-            (Author::Actor(id(2)), false),
-            (Author::Actor(id(3)), false),
+            ("the user", Author::User, false),
+            ("its parent", Author::Actor(id(1)), true),
+            ("itself", Author::Actor(id(2)), true),
+            ("a stranger", Author::Actor(id(3)), false),
         ];
 
-        for (by, frees) in cases {
+        for (case, by, frees) in cases {
             let mut goblin = goblin_of(1);
             let freed = goblin.free(&by).is_ok();
-            assert_eq!((&by, freed, goblin.parent().is_none()), (&by, frees, frees));
+            assert_eq!(
+                (case, freed, goblin.parent().is_none()),
+                (case, frees, frees)
+            );
         }
     }
 }

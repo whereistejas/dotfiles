@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
-use crate::actor::{Actor, ActorId, Author, Exit, Name, NotParent};
+use crate::actor::{Actor, ActorId, Author, CannotFree, Exit, Name};
 use crate::command::{Command, Target};
 use crate::host::{Host, HostError};
 use crate::message::{MessageId, Outcome, Tracked};
@@ -88,7 +88,7 @@ pub enum Refusal {
     NameTaken(Name),
     /// Only an actor can adopt: it becomes the parent.
     NotAnActor,
-    NotParent,
+    CannotFree,
     /// Only the user or one of its ancestors can close an actor.
     NotAncestor,
     /// Adopt and send need a live actor; resume it first.
@@ -111,7 +111,7 @@ impl Display for Refusal {
             Self::NoSuchActor(Target::Name(name)) => write!(f, "no actor is named {name:?}"),
             Self::NameTaken(name) => write!(f, "an actor is already named {name:?}"),
             Self::NotAnActor => f.write_str("only an actor can adopt"),
-            Self::NotParent => NotParent.fmt(f),
+            Self::CannotFree => CannotFree.fmt(f),
             Self::NotAncestor => f.write_str("only the user or an actor's ancestor can close it"),
             Self::Dead(id) => write!(f, "actor {id:?} is dead; resume it first"),
             Self::Alive(id) => write!(f, "actor {id:?} is still running"),
@@ -125,9 +125,9 @@ impl Display for Refusal {
 
 impl Error for Refusal {}
 
-impl From<NotParent> for Refusal {
-    fn from(_: NotParent) -> Self {
-        Self::NotParent
+impl From<CannotFree> for Refusal {
+    fn from(_: CannotFree) -> Self {
+        Self::CannotFree
     }
 }
 
@@ -895,8 +895,8 @@ mod tests {
             )
             .expect("the adopt succeeds");
         daemon
-            .command(&Author::User, Command::Free(Target::Id(stray)))
-            .expect("the user frees anyone");
+            .command(&Author::Actor(stray), Command::Free(Target::Id(stray)))
+            .expect("an actor frees itself");
 
         assert_eq!(
             daemon.host().supervisions_to(&stray),
