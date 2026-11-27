@@ -136,6 +136,10 @@ vim.pack.add({
 	-- Picker / QoL
 	"https://github.com/folke/snacks.nvim",
 
+	-- Sidebar
+	"https://github.com/folke/trouble.nvim",
+	"https://github.com/folke/edgy.nvim",
+
 	-- Treesitter
 	"https://github.com/nvim-treesitter/nvim-treesitter",
 	"https://github.com/nvim-treesitter/nvim-treesitter-textobjects",
@@ -501,6 +505,54 @@ if not vim.g.snacks_did_setup then
 		},
 	})
 end
+
+-- Sidebar (<space>e): the Snacks explorer above Trouble's document symbols,
+-- stacked into one left column by edgy.
+require("trouble").setup({
+	modes = { symbols = { win = { position = "left" } } },
+})
+
+-- edgy closes windows without autocmds, so the explorer would never notice its
+-- root split closing and leave its floating input and list behind.
+local function sidebar_close()
+	for _, picker in ipairs(Snacks.picker.get({ source = "explorer" })) do picker:close() end
+	require("edgy").close("left")
+end
+
+local function sidebar_toggle()
+	for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+		if require("edgy").get_win(win) then return sidebar_close() end
+	end
+	require("edgy").open("left")
+end
+
+require("edgy").setup({
+	keys = { Q = sidebar_close },
+	options = { left = { size = 40 } },
+	left = {
+		{
+			title = "Explorer",
+			ft = "snacks_layout_box",
+			size = { height = 0.5 },
+			pinned = true,
+			open = function() Snacks.explorer() end,
+			filter = function(_, win)
+				local w = vim.w[win].snacks_win
+				return w and w.position == "left" and w.relative == "editor"
+			end,
+		},
+		{
+			title = "Symbols",
+			ft = "trouble",
+			pinned = true,
+			open = function() require("trouble").open({ mode = "symbols", focus = false }) end,
+			filter = function(_, win)
+				local t = vim.w[win].trouble
+				return t and t.mode == "symbols" and t.type == "split" and t.position == "left"
+			end,
+		},
+	},
+})
 
 -- servery (jump between per-directory nvim sessions)
 require("servery").setup({
@@ -1304,6 +1356,7 @@ vim.keymap.set("n", "M", vim.diagnostic.open_float, { desc = "Line diagnostics (
 vim.keymap.set("n", "<space>k", function() Snacks.picker.keymaps() end, { desc = "Keymaps" })
 vim.keymap.set("n", "<space>c", function() Snacks.explorer({ cwd = vim.fn.expand("%:p:h") }) end,
 	{ desc = "File explorer (current file dir)" })
+vim.keymap.set("n", "<space>e", sidebar_toggle, { desc = "Sidebar: files and symbols" })
 
 -- Layout
 vim.keymap.set("n", "<space>g", "<cmd>Goyo<CR>", { desc = "Toggle centered layout" })
