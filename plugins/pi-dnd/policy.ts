@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import type { Supervision } from "./wire.ts";
+
 export interface PolicyContext {
 	cwd: string;
 	/** Directories a worker may write to. */
@@ -29,6 +31,41 @@ const SKILL_CLIS = new Set(["jira-cli", "gitlab-mr", "fetch-review-comments"]);
 const GH_READ = new Set(["view", "list", "status", "diff", "checks", "browse", "search"]);
 const KUBECTL_READ = new Set(["get", "describe", "logs", "explain", "api-resources", "api-versions", "version", "top", "cluster-info"]);
 const AWS_READ_OP = /^(describe|list|get|head|search|lookup|scan|query|batch-get|filter|validate|help|wait|select)/;
+
+/** Runs a program to completion: its exit code and what it printed on stdout and stderr. */
+export type Runner = (program: string, args: string[], cwd: string) => Promise<{ code: number; output: string }>;
+
+/**
+ * Why a tool call must be blocked under `supervision`, if it must. A free actor runs under no policy. A supervised one
+ * works under the base policy, which allows committing, pushing and MR writes, and writing only inside jj working
+ * copies and temporary folders, and gets only what its effective caps add.
+ */
+export async function blockReason(
+	supervision: Supervision,
+	toolName: string,
+	input: Record<string, unknown>,
+	ctx: PolicyContext,
+	run: Runner,
+): Promise<string | undefined> {
+	throw new Error("todo");
+}
+
+/**
+ * Why a `git push` with these arguments overwrites or deletes what the remote has, if it does. Like the rest of this
+ * policy, it sees pushes only as typed, not behind aliases or scripts.
+ */
+export function forcedGitPush(args: string[]): string | undefined {
+	throw new Error("todo");
+}
+
+/**
+ * Why a `jj git push`, by what its `--dry-run` printed, would move a remote bookmark sideways or backwards or delete
+ * one, if it would. `jj git push` has no force flag: it always overwrites like `git push --force-with-lease`, so only
+ * its dry run tells. Output it can't classify counts as forced.
+ */
+export function forcedJjPush(dryRun: { code: number; output: string }): string | undefined {
+	throw new Error("todo");
+}
 
 /** Returns a reason when the tool call must be blocked in a background worker. */
 export function checkToolCall(

@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { checkToolCall, type PolicyContext } from "./policy.ts";
+import { blockReason, checkToolCall, forcedGitPush, forcedJjPush, type PolicyContext, type Runner } from "./policy.ts";
+import type { Caps, Supervision } from "./wire.ts";
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-branch-policy-")));
 const own = path.join(scratch, "own");
@@ -36,6 +37,133 @@ test("a write outside every jj working copy stays blocked", () => {
 test("jj's own store is never writable", () => {
 	assert.match(checkToolCall("write", { path: path.join(other, ".jj", "repo", "x") }, ctx) ?? "", /outside/);
 	assert.match(checkToolCall("bash", { command: `rm -rf ${own}/.jj` }, ctx) ?? "", /outside/);
+});
+
+const ORC = "01a20d51-6ee6-715e-835b-c0883aedcaee";
+const NONE: Caps = { force_push: false, subagents: false, tools: "all" };
+const under = (caps: Partial<Caps> = {}): Supervision => ({ supervised: { parent: ORC, caps: { ...NONE, ...caps } } });
+
+const FORWARD = "Changes to push to origin:\n  bookmark: b [move forward from caccebc553f7 to 1acfe2ef2256]\nDry-run requested, not pushing.\n";
+const SIDEWAYS = "Changes to push to origin:\n  bookmark: b [move sideways from 49f78deebc4c to cb7a5c9393cf]\nDry-run requested, not pushing.\n";
+
+/** A runner that answers every dry run with `output` and records where it ran. */
+function dryRuns(output = FORWARD) {
+	const calls: [string, string[], string][] = [];
+	const run: Runner = async (program, args, cwd) => {
+		calls.push([program, args, cwd]);
+		return { code: 0, output };
+	};
+	return { calls, run };
+}
+
+test("a free actor runs under no policy", async () => {
+	const { calls, run } = dryRuns(SIDEWAYS);
+	assert.equal(await blockReason("free", "write", { path: path.join(plain, "a.txt") }, ctx, run), undefined);
+	assert.equal(await blockReason("free", "bash", { command: "jj git push" }, ctx, run), undefined);
+	assert.deepEqual(calls, []);
+});
+
+test("a goblin works under the base policy", async () => {
+	const { run } = dryRuns();
+	assert.match((await blockReason(under(), "write", { path: path.join(plain, "a.txt") }, ctx, run)) ?? "", /outside/);
+	assert.equal(await blockReason(under(), "write", { path: path.join(own, "a.txt") }, ctx, run), undefined);
+	assert.match((await blockReason(under(), "bash", { command: "ssh host" }, ctx, run)) ?? "", /outside this machine/);
+});
+
+test("a goblin calls only the tools its caps allow", async () => {
+	const { run } = dryRuns();
+	const readOnly = under({ tools: { only: ["read"] } });
+	assert.equal(await blockReason(readOnly, "read", { path: "a.txt" }, ctx, run), undefined);
+	assert.match((await blockReason(readOnly, "bash", { command: "ls" }, ctx, run)) ?? "", /bash/);
+});
+
+test("a goblin spawns and adopts only with the subagents cap, and uses the rest of dnd without it", async () => {
+	const { run } = dryRuns();
+	const cases: [string, Supervision, string, boolean][] = [
+		["spawn without the cap", under(), "spawn", true],
+		["adopt without the cap", under(), "adopt", true],
+		["send without the cap", under(), "send", false],
+		["list without the cap", under(), "list", false],
+		["spawn with the cap", under({ subagents: true }), "spawn", false],
+	];
+
+	for (const [name, supervision, action, blocked] of cases) {
+		const reason = await blockReason(supervision, "dnd", { action }, ctx, run);
+		assert.deepEqual([name, reason !== undefined], [name, blocked]);
+	}
+});
+
+test("a goblin pushes and writes MRs, and force-pushes only with the cap", async () => {
+	const cases: [string, Supervision, string, string, boolean][] = [
+		["git push", under(), "git push origin b", FORWARD, false],
+		["git push --force", under(), "git push --force origin b", FORWARD, true],
+		["git push --force with the cap", under({ force_push: true }), "git push --force origin b", FORWARD, false],
+		["jj forward push", under(), "jj git push -b b", FORWARD, false],
+		["jj sideways push", under(), "jj git push -b b", SIDEWAYS, true],
+		["jj sideways push with the cap", under({ force_push: true }), "jj git push -b b", SIDEWAYS, false],
+		["MR write", under(), "glab mr create --fill", FORWARD, false],
+	];
+
+	for (const [name, supervision, command, output, blocked] of cases) {
+		const reason = await blockReason(supervision, "bash", { command }, ctx, dryRuns(output).run);
+		assert.deepEqual([name, reason !== undefined], [name, blocked]);
+	}
+});
+
+test("each jj push is dry-run in the folder its cds lead to", async () => {
+	const { calls, run } = dryRuns();
+	await blockReason(under(), "bash", { command: `cd ${other} && jj git push -b b; cd ${own} && jj --no-pager git push --all` }, ctx, run);
+	assert.deepEqual(calls, [
+		["jj", ["git", "push", "-b", "b", "--dry-run"], other],
+		["jj", ["--no-pager", "git", "push", "--all", "--dry-run"], own],
+	]);
+});
+
+test("a jj push whose dry run fails is blocked, naming why", async () => {
+	const failing: Runner = async () => {
+		throw new Error("timed out");
+	};
+	assert.match((await blockReason(under(), "bash", { command: "jj git push" }, ctx, failing)) ?? "", /timed out/);
+});
+
+test("a git push is forced when it can overwrite or delete what the remote has", () => {
+	const cases: [string, boolean][] = [
+		["push origin b", false],
+		["push -u origin b", false],
+		["push -f origin b", true],
+		["push -uf origin b", true],
+		["push --force origin b", true],
+		["push --force-with-lease origin b", true],
+		["push --force-if-includes origin b", true],
+		["push --mirror origin", true],
+		["push --delete origin b", true],
+		["push -d origin b", true],
+		["push --prune origin", true],
+		["push origin +b", true],
+		["push origin :b", true],
+	];
+
+	for (const [command, forced] of cases) {
+		assert.deepEqual([command, forcedGitPush(command.split(" ")) !== undefined], [command, forced]);
+	}
+});
+
+test("a jj dry run is forced when it moves a bookmark sideways or backwards, deletes one, or can't be read", () => {
+	const cases: [string, number, string, boolean][] = [
+		["forward", 0, FORWARD, false],
+		["new bookmark", 0, "Changes to push to origin:\n  bookmark: n [add to 275eaa0b8d73]\nDry-run requested, not pushing.\n", false],
+		["nothing to push", 0, "Bookmark b@origin already matches b\nNothing changed.\n", false],
+		["no such bookmark", 0, "Warning: No matching bookmarks for names: nope\nNothing changed.\n", false],
+		["sideways", 0, SIDEWAYS, true],
+		["backward", 0, "Changes to push to origin:\n  bookmark: b [move backward from 275eaa0b8d73 to c305cf6a0bd1]\nDry-run requested, not pushing.\n", true],
+		["delete", 0, "Changes to push to origin:\n  bookmark: t [delete from 275eaa0b8d73]\nDry-run requested, not pushing.\n", true],
+		["error", 1, "Error: There is no jj repo in \".\"\n", true],
+		["unknown output", 0, "Changes to push to origin:\n  bookmark: b [teleport to 275eaa0b8d73]\n", true],
+	];
+
+	for (const [name, code, output, forced] of cases) {
+		assert.deepEqual([name, forcedJjPush({ code, output }) !== undefined], [name, forced]);
+	}
 });
 
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));

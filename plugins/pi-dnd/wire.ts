@@ -1,0 +1,104 @@
+/**
+ * The JSON lines on `dnd.sock`, as `plugins/dnd/src/wire.rs` and the types it uses serialize them. serde writes a
+ * unit variant as its name and any other variant as an object with one key, its name.
+ */
+
+export type ActorId = string;
+export type MessageId = string;
+
+export interface Hello {
+	actor: ActorId;
+	name: string;
+	session: string;
+	cwd: string;
+	/** `<adapter>:<handle>`, like `rex:block:01a2…` or `nvim:/run/orc.pipe`. */
+	pane: string;
+}
+
+export type Opening = { pi: Hello };
+
+export type PiLine = { accepted: MessageId } | { consumed: MessageId } | { settled: Outcome } | { command: ActorCommand };
+
+export type DaemonLine = { deliver: Envelope } | { supervision: Supervision } | { renamed: string } | { response: Response };
+
+export type Response = "done" | { spawned: ActorId } | { actors: Actor[] } | { progress: string } | { refused: string };
+
+export type WhenBusy = "steer" | "queue";
+
+export interface Outgoing {
+	id: MessageId;
+	text: string;
+	when_busy: WhenBusy;
+}
+
+export type Context = { fork: string } | "fresh";
+
+export type Folder = { borrow: string } | { new_workspace: { from: string } };
+
+export interface Spawn {
+	name: string;
+	context: Context;
+	folder: Folder;
+	model?: string;
+	task: Outgoing;
+}
+
+export type ActorCommand =
+	| { spawn: Spawn & { caps: Caps } }
+	| { adopt: { actor: string; caps: Caps } }
+	| { free: string }
+	| { resume: string }
+	| { send: { to: string; message: Outgoing } }
+	| { peek: string }
+	| "list"
+	| { close: string };
+
+export interface Caps {
+	force_push: boolean;
+	subagents: boolean;
+	tools: Tools;
+}
+
+export type Tools = "all" | { only: string[] };
+
+export type Supervision = "free" | { supervised: { parent: ActorId; caps: Caps } };
+
+export type Sender = "user" | "daemon" | { actor: ActorId };
+
+export interface Envelope {
+	id: MessageId;
+	from: Sender;
+	to: ActorId;
+	body: Body;
+}
+
+export type Body =
+	| { input: { text: string; when_busy: WhenBusy } }
+	| { request: { text: string; when_busy: WhenBusy } }
+	| { reply: { re: MessageId; outcome: Outcome } }
+	| { report: Outcome }
+	| { down: { actor: ActorId; exit: Exit } }
+	| { notice: Notice };
+
+export type Outcome = { answered: { text: string; transcript: string } } | { cancelled: { partial: string | null } };
+
+export type Notice = "freed" | { adopted: { by: ActorId } };
+
+export interface Exit {
+	code: number | null;
+	tail: string[];
+}
+
+export type Place = { borrowed: string } | { owned: { dir: string; source: string } };
+
+export type Status = "starting" | "running" | "idle" | { dead: Exit };
+
+export interface Actor {
+	id: ActorId;
+	name: string;
+	session: string;
+	place: Place;
+	pane: string;
+	supervision: Supervision;
+	status: Status;
+}
