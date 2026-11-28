@@ -1,6 +1,6 @@
 {
   "lastChangelogVersion": "1.5.2",
-  "theme": "kanagawa-lotus/kanagawa-wave",
+  "theme": "system",
   "defaultProvider": "anthropic",
   "defaultModel": "claude-opus-5-5",
   "defaultThinkingLevel": "high",
