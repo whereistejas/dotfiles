@@ -16,3 +16,5 @@ rex.bind("shift+cmd+l", send_csi("108;10u"))
 rex.bind("cmd+[", send_csi("91;9u"))
 rex.bind("cmd+]", send_csi("93;9u"))
 rex.bind("ctrl+tab", send_csi("9;5u"))
+
+rex.set("resume.trust.pi_plain", { command = { "pi", "--session", rex.match.uuid } })
