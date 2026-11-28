@@ -144,6 +144,12 @@ impl TryFrom<PathBuf> for SessionFile {
     }
 }
 
+impl AsRef<Path> for SessionFile {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
 impl From<SessionFile> for PathBuf {
     fn from(file: SessionFile) -> Self {
         file.0

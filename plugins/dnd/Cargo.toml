@@ -7,4 +7,5 @@ edition = "2024"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-uuid = { version = "1.29.3", features = ["serde"] }
+# v7: fresh session and message ids, ordered by when they were made, as pi makes its own.
+uuid = { version = "1.29.3", features = ["serde", "v7"] }

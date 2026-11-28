@@ -5,11 +5,21 @@
 //! terminals that run pi, each named by a [`Pane`], pushes [`DaemonLine`]s to connected pis, and supplies the clock and message ids.
 //! [`Launch`] is what a launch needs; [`HostError`] is how any of it fails.
 //!
+//! [`local::LocalHost`] is the host the binary runs with. It launches through a
+//! [`Terminals`](crate::terminal::Terminals) adapter, keeps jj workspaces with
+//! [`workspace::Workspaces`] and session files with [`session::Sessions`], and leaves pushed lines
+//! in an outbox for the socket loop to write.
+//!
 //! ```text
-//!   Daemon ──▶ Host ──▶ jj workspace add / forget
-//!                  ──▶ a terminal running pi --session …
-//!                  ──▶ the pi's socket connection
+//!   Daemon ──▶ Host ──▶ jj workspace add / forget        (Workspaces)
+//!                  ──▶ ~/.pi/agent/sessions/…/….jsonl     (Sessions)
+//!                  ──▶ a terminal running pi --session …  (Terminals)
+//!                  ──▶ the outbox the socket loop drains
 //! ```
+
+pub mod local;
+pub mod session;
+pub mod workspace;
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -22,7 +32,8 @@ use crate::message::MessageId;
 use crate::wire::DaemonLine;
 
 pub trait Host {
-    /// Adds a jj workspace named after the actor, beside the one at `from`.
+    /// Adds a jj workspace named after the actor, beside the one at `from`, on `from`'s working-copy
+    /// commit, so the actor starts from its parent's uncommitted edits too.
     fn add_workspace(&mut self, from: &Path, name: &Name) -> Result<Workspace, HostError>;
 
     /// Forgets the workspace, keeping its edits in its commit, and deletes its folder.
@@ -79,3 +90,34 @@ impl Display for HostError {
 }
 
 impl Error for HostError {}
+
+#[cfg(test)]
+mod tests {
+    use std::env;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use uuid::Uuid;
+
+    /// A fresh folder under the system's temporary folder, removed when dropped.
+    pub(super) struct Scratch(PathBuf);
+
+    impl Scratch {
+        pub(super) fn new() -> Self {
+            let dir = env::temp_dir().join(format!("dnd-{}", Uuid::now_v7()));
+            fs::create_dir_all(&dir).expect("the temporary folder is writable");
+            Self(fs::canonicalize(dir).expect("the folder was just made"))
+        }
+
+        pub(super) fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            // A panic here, while a failed test unwinds, would abort the whole run.
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
