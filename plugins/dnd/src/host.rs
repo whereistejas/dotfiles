@@ -23,6 +23,7 @@ pub mod workspace;
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -90,6 +91,12 @@ impl Display for HostError {
 }
 
 impl Error for HostError {}
+
+impl HostError {
+    fn io(path: &Path, error: io::Error) -> Self {
+        Self(format!("{}: {error}", path.display()))
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -2,7 +2,7 @@
 //!
 //! [`Sessions`] writes a fresh session where pi files its own,
 //! `<root>/--<cwd>--/<timestamp>_<id>.jsonl`, and moves a fork pi wrote to its new folder by
-//! rewriting the cwd in its [`Header`]. [`peek`] renders the last few turns on a session's active
+//! rewriting the cwd in its `Header`. `peek` renders the last few turns on a session's active
 //! branch.
 //!
 //! ```text
@@ -11,6 +11,8 @@
 //!   peek ──▶ leaf ──parentId──▶ … ──▶ root: the last TURNS user and assistant messages
 //! ```
 
+use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -44,10 +46,40 @@ impl Sessions {
         }
     }
 
-    fn fresh(&self, _cwd: &Path) -> Result<(ActorId, SessionFile), HostError> {
-        todo!()
+    fn fresh(&self, cwd: &Path) -> Result<(ActorId, SessionFile), HostError> {
+        let cwd = folder_of(cwd)?;
+        let id = Uuid::now_v7();
+        let timestamp = stamp(id);
+        let dir = self.root.join(folder(&cwd));
+        let path = dir.join(format!("{}_{id}.jsonl", timestamp.replace([':', '.'], "-")));
+        let file = SessionFile::try_from(path)
+            .map_err(|error| HostError(format!("can't file a session there: {error}")))?;
+
+        let header = Header {
+            version: VERSION,
+            id: ActorId::from(id),
+            timestamp,
+            cwd,
+            rest: Map::new(),
+        };
+        fs::create_dir_all(&dir).map_err(|error| HostError::io(&dir, error))?;
+        write(&file, &header, "")?;
+
+        Ok((header.id, file))
     }
 }
+
+/// The session format pi writes.
+const VERSION: u32 = 3;
+
+/// How many user and assistant messages [`peek`] shows.
+const TURNS: usize = 6;
+
+/// The most characters [`peek`] shows of a message's text.
+const TEXT_CHARS: usize = 300;
+
+/// The most characters [`peek`] shows of a tool call's arguments.
+const ARGUMENT_CHARS: usize = 80;
 
 /// A session file's first line.
 #[derive(Debug, Serialize, Deserialize)]
@@ -62,30 +94,232 @@ struct Header {
     rest: Map<String, Value>,
 }
 
-fn fork(_file: &SessionFile, _cwd: &Path) -> Result<(ActorId, SessionFile), HostError> {
-    todo!()
+fn fork(file: &SessionFile, cwd: &Path) -> Result<(ActorId, SessionFile), HostError> {
+    let path = file.as_ref();
+    let text = fs::read_to_string(path).map_err(|error| HostError::io(path, error))?;
+    let (first, entries) = text.split_once('\n').unwrap_or((&text, ""));
+    let mut header: Header = serde_json::from_str(first)
+        .map_err(|error| HostError(format!("{} isn't a pi session: {error}", path.display())))?;
+
+    header.cwd = folder_of(cwd)?;
+    write(file, &header, entries)?;
+
+    Ok((header.id, file.clone()))
+}
+
+/// Writes the header and the entries after it, whole or not at all, so pi never reads half a
+/// session.
+fn write(file: &SessionFile, header: &Header, entries: &str) -> Result<(), HostError> {
+    let path = file.as_ref();
+    let header = serde_json::to_string(header).expect("a header is plain JSON");
+    let partial = path.with_extension("jsonl.partial");
+
+    fs::write(&partial, format!("{header}\n{entries}"))
+        .map_err(|error| HostError::io(&partial, error))?;
+    fs::rename(&partial, path).map_err(|error| HostError::io(path, error))
+}
+
+/// The folder as pi records it: absolute, with links resolved.
+fn folder_of(cwd: &Path) -> Result<PathBuf, HostError> {
+    fs::canonicalize(cwd).map_err(|error| HostError::io(cwd, error))
 }
 
 /// The folder under the root that pi files a cwd's sessions in.
-fn folder(_cwd: &Path) -> String {
-    todo!()
+fn folder(cwd: &Path) -> String {
+    let cwd = cwd.to_string_lossy();
+    let cwd = cwd.strip_prefix(['/', '\\']).unwrap_or(&cwd);
+    format!("--{}--", cwd.replace(['/', '\\', ':'], "-"))
 }
 
 /// The ISO 8601 time, to the millisecond, that a UUIDv7 was made at.
-fn stamp(_id: Uuid) -> String {
-    todo!()
+fn stamp(id: Uuid) -> String {
+    let (secs, nanos) = id
+        .get_timestamp()
+        .expect("a UUIDv7 carries the time it was made")
+        .to_unix();
+    let (days, time) = (secs / 86_400, secs % 86_400);
+    let (year, month, day) = civil(days);
+
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        time / 3600,
+        time / 60 % 60,
+        time % 60,
+        nanos / 1_000_000
+    )
+}
+
+/// The date `days` after 1970-01-01, by Howard Hinnant's `civil_from_days`, which counts in
+/// 400-year eras of 146 097 days that start on 1 March.
+fn civil(days: u64) -> (u64, u64, u64) {
+    let days = days + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
+    let year = era * 400 + year_of_era + u64::from(month <= 2);
+    (year, month, day)
 }
 
 /// The last few user and assistant messages on the session's active branch, oldest first: their
 /// text, and a line for each tool call.
-pub(super) fn peek(_file: &SessionFile) -> Result<String, HostError> {
-    todo!()
+pub(super) fn peek(file: &SessionFile) -> Result<String, HostError> {
+    let path = file.as_ref();
+    let text = fs::read_to_string(path).map_err(|error| HostError::io(path, error))?;
+    let entries: Vec<Entry> = text
+        .lines()
+        .skip(1)
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let by_id: HashMap<&str, &Entry> = entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry))
+        .collect();
+
+    // pi continues a session from its last entry, so the active branch runs from there to a root.
+    let mut turns = Vec::new();
+    let mut next = entries.last();
+    while let Some(entry) = next
+        && turns.len() < TURNS
+    {
+        turns.extend(entry.message.as_ref().and_then(render));
+        next = entry
+            .parent
+            .as_deref()
+            .and_then(|parent| by_id.get(parent).copied());
+    }
+
+    if turns.is_empty() {
+        return Ok("no messages yet".to_owned());
+    }
+    turns.reverse();
+    Ok(turns.join("\n"))
+}
+
+/// What [`peek`] reads of an entry. Its message is parsed only when it's shown, so an entry whose
+/// message this doesn't model still links the branch.
+#[derive(Deserialize)]
+struct Entry {
+    id: String,
+    #[serde(rename = "parentId")]
+    parent: Option<String>,
+    #[serde(default)]
+    message: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "role", rename_all = "camelCase")]
+enum Message {
+    User {
+        content: Content,
+    },
+    Assistant {
+        content: Content,
+    },
+    /// Tool results, bash executions, and roles pi may add.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Content {
+    Text(String),
+    Blocks(Vec<Block>),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Block {
+    Text {
+        text: String,
+    },
+    ToolCall {
+        name: String,
+        arguments: Value,
+    },
+    /// Thinking, images, and blocks pi may add.
+    #[serde(other)]
+    Other,
+}
+
+impl Content {
+    fn text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Blocks(blocks) => blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Text { text } => Some(text.as_str()),
+                    Block::ToolCall { .. } | Block::Other => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }
+    }
+
+    fn tool_calls(&self) -> impl Iterator<Item = (&str, &Value)> {
+        let blocks = match self {
+            Self::Text(_) => &[][..],
+            Self::Blocks(blocks) => blocks,
+        };
+        blocks.iter().filter_map(|block| match block {
+            Block::ToolCall { name, arguments } => Some((name.as_str(), arguments)),
+            Block::Text { .. } | Block::Other => None,
+        })
+    }
+}
+
+/// A message's lines in [`peek`], or `None` if it shows nothing.
+fn render(message: &Value) -> Option<String> {
+    let lines: Vec<String> = match Message::deserialize(message).ok()? {
+        Message::User { content } => said("user", &content.text()).into_iter().collect(),
+        Message::Assistant { content } => said("assistant", &content.text())
+            .into_iter()
+            .chain(content.tool_calls().map(|(name, arguments)| {
+                format!(
+                    "assistant → {name} {}",
+                    shortened(&arguments.to_string(), ARGUMENT_CHARS)
+                )
+            }))
+            .collect(),
+        Message::Other => Vec::new(),
+    };
+
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+fn said(who: &str, text: &str) -> Option<String> {
+    let text = shortened(text, TEXT_CHARS);
+    (!text.is_empty()).then(|| format!("{who}: {text}"))
+}
+
+/// The text on one line, cut to at most `max` characters with an ellipsis.
+fn shortened(text: &str, max: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max {
+        return line;
+    }
+
+    let mut cut: String = line.chars().take(max - 1).collect();
+    cut.push('…');
+    cut
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::slice;
 
     use serde_json::{Value, json};
     use uuid::Uuid;
@@ -144,7 +378,10 @@ mod tests {
     fn a_session_folder_is_its_cwd_with_separators_as_dashes() {
         let cases = [
             ("/Users/x/repo", "--Users-x-repo--"),
-            ("/Users/x/dotfiles-dnd-host", "--Users-x-dotfiles-dnd-host--"),
+            (
+                "/Users/x/dotfiles-dnd-host",
+                "--Users-x-dotfiles-dnd-host--",
+            ),
             ("/a:b/c", "--a-b-c--"),
         ];
 
@@ -205,7 +442,10 @@ mod tests {
 
         let mut expected_header = header;
         expected_header["cwd"] = json!(cwd);
-        assert_eq!((forked.to_string(), file), (id.to_owned(), original.clone()));
+        assert_eq!(
+            (forked.to_string(), file),
+            (id.to_owned(), original.clone())
+        );
         assert_eq!(
             lines(original.as_ref()),
             [expected_header, entries[0].clone(), entries[1].clone()]
@@ -216,7 +456,7 @@ mod tests {
     fn a_fork_that_is_not_a_pi_session_is_refused_and_left_alone() {
         let scratch = Scratch::new();
         let entry = json!({"type": "message", "id": "a1", "parentId": null});
-        let file = write(&scratch.path().join("fork.jsonl"), &[entry.clone()]);
+        let file = write(&scratch.path().join("fork.jsonl"), slice::from_ref(&entry));
 
         let forked = Sessions::new(scratch.path().join("sessions"))
             .start(&Context::Fork(file.clone()), scratch.path());
@@ -240,7 +480,11 @@ mod tests {
             &scratch.path().join("s.jsonl"),
             &[
                 header(),
-                message("u1", None, json!({"role": "user", "content": "run the tests"})),
+                message(
+                    "u1",
+                    None,
+                    json!({"role": "user", "content": "run the tests"}),
+                ),
                 message(
                     "a1",
                     Some("u1"),

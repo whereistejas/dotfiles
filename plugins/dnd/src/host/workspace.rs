@@ -11,7 +11,14 @@
 //!   repo-<name>/     ── remove ──▶ warm-up stopped, jj workspace forget, folder deleted
 //! ```
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::ErrorKind;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::actor::{Name, Workspace};
 
@@ -33,25 +40,189 @@ impl Workspaces {
         }
     }
 
-    pub(super) fn add(&self, _from: &Path, _name: &Name) -> Result<Workspace, HostError> {
-        todo!()
+    pub(super) fn add(&self, from: &Path, name: &Name) -> Result<Workspace, HostError> {
+        let source = PathBuf::from(run("jj", from, ["root"])?.trim_end());
+        let dir = sibling(&source, name);
+        if dir.exists() {
+            return Err(HostError(format!("{} already exists", dir.display())));
+        }
+
+        // Run from `from`, so jj snapshots its working copy first and `@` is that commit.
+        let name = name.to_string();
+        run(
+            "jj",
+            from,
+            [
+                OsStr::new("workspace"),
+                OsStr::new("add"),
+                OsStr::new("--colocate"),
+                OsStr::new("--name"),
+                OsStr::new(&name),
+                OsStr::new("-r"),
+                OsStr::new("@"),
+                dir.as_os_str(),
+            ],
+        )?;
+
+        if source.join("Cargo.toml").is_file() {
+            self.warm_up(&source, &dir)?;
+        }
+        Ok(Workspace { dir, source })
     }
 
-    pub(super) fn remove(&self, _workspace: &Workspace) -> Result<(), HostError> {
-        todo!()
+    pub(super) fn remove(&self, workspace: &Workspace) -> Result<(), HostError> {
+        let dir = fs::canonicalize(&workspace.dir)
+            .map_err(|error| HostError::io(&workspace.dir, error))?;
+        let listed = run(
+            "jj",
+            &dir,
+            ["workspace", "list", "-T", r#"name ++ "\t" ++ root ++ "\n""#],
+        )?;
+        let name = listed
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find(|(_, root)| Path::new(root) == dir)
+            .map(|(name, _)| name)
+            .ok_or_else(|| HostError(format!("{} isn't a jj workspace", dir.display())))?;
+        if name == DEFAULT {
+            return Err(HostError(format!(
+                "{} is the repo's default workspace",
+                dir.display()
+            )));
+        }
+
+        stop_warm_up(&dir)?;
+        // Forgetting from inside the workspace snapshots its last edits into its commit first.
+        run("jj", &dir, ["workspace", "forget", name])?;
+        fs::remove_dir_all(&dir).map_err(|error| HostError::io(&dir, error))
     }
+}
+
+impl Workspaces {
+    /// Clones the source's `target/` into the new workspace and starts the warm-up build there,
+    /// in a process group of its own so removal can stop cargo and every rustc under it.
+    fn warm_up(&self, source: &Path, dir: &Path) -> Result<(), HostError> {
+        let target = dir.join(TARGET);
+        let built = source.join(TARGET);
+        if built.is_dir() {
+            run(
+                "cp",
+                dir,
+                [
+                    OsStr::new("-c"),
+                    OsStr::new("-R"),
+                    built.as_os_str(),
+                    target.as_os_str(),
+                ],
+            )?;
+        } else {
+            fs::create_dir(&target).map_err(|error| HostError::io(&target, error))?;
+        }
+
+        let log_path = target.join(LOG);
+        let log = File::create(&log_path).map_err(|error| HostError::io(&log_path, error))?;
+        let stdout = log
+            .try_clone()
+            .map_err(|error| HostError::io(&log_path, error))?;
+        let mut build = Command::new("sh")
+            .args(["-c", &self.warm_up])
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(log)
+            .process_group(0)
+            .spawn()
+            .map_err(|error| HostError(format!("the warm-up didn't start: {error}")))?;
+
+        let pid_path = target.join(PID);
+        fs::write(&pid_path, build.id().to_string())
+            .map_err(|error| HostError::io(&pid_path, error))?;
+        // The daemon outlives the build: reap it, or its zombie keeps the group alive for removal.
+        thread::spawn(move || build.wait());
+        Ok(())
+    }
+}
+
+const DEFAULT: &str = "default";
+const TARGET: &str = "target";
+const PID: &str = "agent-warmup.pid";
+const LOG: &str = "agent-warmup.log";
+
+/// How long removal waits for a warm-up to stop on SIGTERM before it kills it.
+const GRACE: Duration = Duration::from_secs(10);
+
+/// `<repo>-<name>`, beside the repo.
+fn sibling(source: &Path, name: &Name) -> PathBuf {
+    let mut dir = source.as_os_str().to_owned();
+    dir.push(format!("-{name}"));
+    PathBuf::from(dir)
+}
+
+/// Stops the workspace's warm-up build, if it started one and it still runs.
+fn stop_warm_up(dir: &Path) -> Result<(), HostError> {
+    let pid_path = dir.join(TARGET).join(PID);
+    let group = match fs::read_to_string(&pid_path) {
+        Ok(pid) => pid
+            .trim()
+            .parse()
+            .map_err(|error| HostError(format!("{} holds no pid: {error}", pid_path.display())))?,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(HostError::io(&pid_path, error)),
+    };
+
+    if !signal("TERM", group)? {
+        return Ok(());
+    }
+    let deadline = Instant::now() + GRACE;
+    while Instant::now() < deadline {
+        if !signal("0", group)? {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    signal("KILL", group).map(|_| ())
+}
+
+/// Sends the signal to the process group led by `group`, and says whether the group was there to
+/// get it.
+fn signal(signal: &str, group: u32) -> Result<bool, HostError> {
+    Command::new("kill")
+        .args([format!("-{signal}"), "--".to_owned(), format!("-{group}")])
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .map_err(|error| HostError(format!("kill didn't run: {error}")))
+}
+
+/// Runs the program in `cwd` and returns what it printed, or what it said on failing.
+fn run(
+    program: &str,
+    cwd: &Path,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) -> Result<String, HostError> {
+    let output = Command::new(program)
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .map_err(|error| HostError(format!("{program} didn't run: {error}")))?;
+
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(HostError(format!("{program} failed: {}", said.trim())));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
     use crate::actor::{Name, Workspace};
     use crate::host::tests::Scratch;
 
-    use super::Workspaces;
+    use super::{Workspaces, signal};
 
     /// A jj repo at `<scratch>/repo`, with `files` left uncommitted in its working copy.
     fn repo(scratch: &Scratch, files: &[&str]) -> PathBuf {
@@ -88,13 +259,8 @@ mod tests {
             .collect()
     }
 
-    fn group_alive(pgid: &str) -> bool {
-        Command::new("kill")
-            .args(["-0", "--", &format!("-{pgid}")])
-            .stderr(Stdio::null())
-            .status()
-            .expect("kill runs")
-            .success()
+    fn group_alive(pgid: u32) -> bool {
+        signal("0", pgid).expect("kill runs")
     }
 
     fn name(name: &str) -> Name {
@@ -165,15 +331,17 @@ mod tests {
 
         let target = workspace.dir.join("target");
         let pgid = fs::read_to_string(target.join("agent-warmup.pid"))
-            .expect("the warm-up's pid is written");
+            .expect("the warm-up's pid is written")
+            .parse()
+            .expect("the pid file holds a pid");
         assert!(target.join("built").is_file());
-        assert!(group_alive(&pgid));
+        assert!(group_alive(pgid));
 
         workspaces
             .remove(&workspace)
             .expect("the workspace is removed");
 
-        assert!(!group_alive(&pgid));
+        assert!(!group_alive(pgid));
         assert!(!workspace.dir.exists());
         assert_eq!(workspace_names(&repo), ["default"]);
     }
@@ -195,7 +363,10 @@ mod tests {
         assert!(!workspace.dir.exists());
         assert_eq!(workspace_names(&repo), ["default"]);
         assert_ne!(
-            jj(&repo, &["log", "--no-graph", "-r", "files(edit)", "-T", "commit_id"]),
+            jj(
+                &repo,
+                &["log", "--no-graph", "-r", "files(edit)", "-T", "commit_id"]
+            ),
             ""
         );
     }

@@ -7,7 +7,8 @@
 //! - [`command`]: what a client asks the daemon to do.
 //! - [`wire`]: the lines on the daemon's socket that carry commands, messages and pi's events.
 //! - [`daemon`]: the registry and the rules that change it, acting through a [`host::Host`].
-//! - [`host`]: the trait behind which the daemon reaches jj, terminals and connected pis.
+//! - [`host`]: the trait behind which the daemon reaches jj, terminals and connected pis, and
+//!   [`host::local::LocalHost`], the one the binary runs with.
 //! - [`store`]: the port, and its adapters, that keep the daemon's state across restarts.
 //! - [`terminal`]: the port, and its adapters, that run actors' pis in terminals.
 //!
