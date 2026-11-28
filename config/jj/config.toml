@@ -64,7 +64,13 @@ default-command = "status"
 # also blocks pushing any descendant, so if it sinks to the bottom nothing is pushable.
 # Rebase it back up with `jj rebase -r xkzyuwqvmxpo -A @` after landing work beneath it.
 # Matched by change id (stable across rewrites) and by description as a backstop.
-private-commits = 'present(xkzyuwqvmxpo) | description(glob:"local:*")'
+# Everything pushed outside the work repos is public, so also refuse any commit not
+# authored and committed as Tejas Sanap <email@whereistejas.xyz>.
+private-commits = '''
+present(xkzyuwqvmxpo) | description(glob:"local:*")
+| ~(author_name(exact:"Tejas Sanap") & author_email(exact:"email@whereistejas.xyz")
+    & committer_name(exact:"Tejas Sanap") & committer_email(exact:"email@whereistejas.xyz"))
+'''
 
 [remotes.origin]
 auto-track-bookmarks = 'exact:"main" | exact:"master"'
