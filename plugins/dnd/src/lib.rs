@@ -9,6 +9,7 @@
 //! - [`daemon`]: the registry and the rules that change it, acting through a [`host::Host`].
 //! - [`host`]: the trait behind which the daemon reaches jj, terminals and connected pis.
 //! - [`store`]: the port, and its adapters, that keep the daemon's state across restarts.
+//! - [`terminal`]: the port, and its adapters, that run actors' pis in terminals.
 //!
 //! ```text
 //!  servery.nvim ─┐                       ┌─ pi (Orc) ── pane ── folder
@@ -22,4 +23,5 @@ pub mod daemon;
 pub mod host;
 pub mod message;
 pub mod store;
+pub mod terminal;
 pub mod wire;

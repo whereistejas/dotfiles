@@ -60,6 +60,9 @@ pub struct Launch {
     pub cwd: PathBuf,
     /// pi's default, or the session's own model on a resume, when absent.
     pub model: Option<Model>,
+    /// The parent's pane, so a terminal adapter can open the goblin beside its Orc. `None` for a
+    /// root.
+    pub near: Option<Pane>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

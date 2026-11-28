@@ -178,6 +178,7 @@ impl<H: Host> Daemon<H> {
                     session,
                     cwd: place.cwd().to_owned(),
                     model,
+                    near: None,
                 };
                 let pane = self.host.launch(&launch)?;
                 Ok((launch, pane))
@@ -221,6 +222,7 @@ impl<H: Host> Daemon<H> {
             session: actor.session().clone(),
             cwd: actor.place().cwd().to_owned(),
             model: None,
+            near: None,
         };
         let pane = self.host.launch(&launch)?;
         self.actor_mut(&id).restart(pane);
@@ -1761,6 +1763,31 @@ mod tests {
         assert!(
             matches!(pushed.as_slice(), [DaemonLine::Supervision(_), DaemonLine::Deliver(envelope)] if *envelope.body() == unread),
             "{pushed:?}"
+        );
+    }
+
+    #[test]
+    fn a_goblin_opens_near_its_parent_and_a_root_wherever_the_terminal_puts_it() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let root = start(&mut daemon, "root", repo()).expect("the start succeeds");
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        let near =
+            |daemon: &Daemon<FakeHost>, id: &ActorId| daemon.host().launched[id].near.clone();
+
+        assert_eq!(("a root", near(&daemon, &root)), ("a root", None));
+        assert_eq!(
+            ("a goblin", near(&daemon, &goblin)),
+            ("a goblin", Some(pane(&orc)))
+        );
+
+        daemon.exited(&goblin, exit());
+        daemon
+            .from_user(UserCommand::Resume(Target::Id(goblin)))
+            .expect("a dead actor resumes");
+        assert_eq!(
+            ("a resumed goblin", near(&daemon, &goblin)),
+            ("a resumed goblin", Some(pane(&orc)))
         );
     }
 }

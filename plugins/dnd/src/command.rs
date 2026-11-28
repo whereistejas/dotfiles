@@ -165,6 +165,13 @@ impl FromStr for Model {
     }
 }
 
+/// As pi's `--model` takes it: `provider/id[:thinking]`.
+impl Display for Model {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
+
 impl TryFrom<String> for Model {
     type Error = ModelError;
 
