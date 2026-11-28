@@ -106,9 +106,9 @@ pub(crate) mod tests {
                 dir: PathBuf::from("/code/repo-idle"),
                 source: PathBuf::from("/code/repo"),
             }),
-            crate::actor::NvimServer {
-                socket: PathBuf::from("/run/3.pipe"),
-            },
+            "nvim:/run/3.pipe"
+                .parse()
+                .expect("a pane names an adapter and a handle"),
             Supervision::Supervised {
                 parent: id(1),
                 caps: Caps {

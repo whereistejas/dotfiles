@@ -1,13 +1,13 @@
 //! Everything the daemon core does outside itself, behind one trait so the core can be tested
 //! against a fake.
 //!
-//! [`Host`] adds and removes jj workspaces, prepares sessions, launches and stops the nvim servers
-//! that run pi, pushes [`DaemonLine`]s to connected pis, and supplies the clock and message ids.
+//! [`Host`] adds and removes jj workspaces, prepares sessions, launches and stops the terminals
+//! that run pi, each named by a [`Pane`], pushes [`DaemonLine`]s to connected pis, and supplies the clock and message ids.
 //! [`Launch`] is what a launch needs; [`HostError`] is how any of it fails.
 //!
 //! ```text
 //!   Daemon ──▶ Host ──▶ jj workspace add / forget
-//!                  ──▶ nvim --headless --listen … +term pi --session …
+//!                  ──▶ a terminal running pi --session …
 //!                  ──▶ the pi's socket connection
 //! ```
 
@@ -16,7 +16,7 @@ use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::actor::{ActorId, Name, NvimServer, SessionFile, Workspace};
+use crate::actor::{ActorId, Name, Pane, SessionFile, Workspace};
 use crate::command::{Context, Model};
 use crate::message::MessageId;
 use crate::wire::DaemonLine;
@@ -35,10 +35,10 @@ pub trait Host {
         cwd: &Path,
     ) -> Result<(ActorId, SessionFile), HostError>;
 
-    /// Starts a headless nvim whose terminal runs pi on the session.
-    fn launch(&mut self, launch: &Launch) -> Result<NvimServer, HostError>;
+    /// Starts a terminal that runs pi on the session.
+    fn launch(&mut self, launch: &Launch) -> Result<Pane, HostError>;
 
-    fn stop(&mut self, nvim: &NvimServer) -> Result<(), HostError>;
+    fn stop(&mut self, pane: &Pane) -> Result<(), HostError>;
 
     /// A compact view of the session's latest turns.
     fn peek(&mut self, session: &SessionFile) -> Result<String, HostError>;

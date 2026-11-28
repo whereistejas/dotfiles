@@ -1,4 +1,4 @@
-//! An actor is one pi session together with the nvim server its terminal runs in and the folder it
+//! An actor is one pi session together with the [`Pane`] its terminal runs in and the folder it
 //! works in.
 //!
 //! [`Actor`] is keyed by [`ActorId`], the pi session id, which stays the same across resume, adopt
@@ -171,7 +171,7 @@ pub struct Actor {
     name: Name,
     session: SessionFile,
     place: Place,
-    nvim: NvimServer,
+    pane: Pane,
     supervision: Supervision,
     status: Status,
 }
@@ -183,7 +183,7 @@ impl Actor {
         name: Name,
         session: SessionFile,
         place: Place,
-        nvim: NvimServer,
+        pane: Pane,
         supervision: Supervision,
     ) -> Self {
         Self {
@@ -191,7 +191,7 @@ impl Actor {
             name,
             session,
             place,
-            nvim,
+            pane,
             supervision,
             status: Status::Starting,
         }
@@ -213,8 +213,8 @@ impl Actor {
         &self.place
     }
 
-    pub fn nvim(&self) -> &NvimServer {
-        &self.nvim
+    pub fn pane(&self) -> &Pane {
+        &self.pane
     }
 
     pub fn supervision(&self) -> &Supervision {
@@ -277,9 +277,9 @@ impl Actor {
         }
     }
 
-    /// A resume launched it again, in a new nvim server.
-    pub fn restart(&mut self, nvim: NvimServer) {
-        self.nvim = nvim;
+    /// A resume launched it again, in a new pane.
+    pub fn restart(&mut self, pane: Pane) {
+        self.pane = pane;
         self.status = Status::Starting;
     }
 
@@ -355,7 +355,14 @@ impl FromStr for Pane {
     type Err = PaneError;
 
     fn from_str(pane: &str) -> Result<Self, Self::Err> {
-        todo!()
+        match pane.split_once(':') {
+            None | Some(("", _)) => Err(PaneError::NoAdapter),
+            Some((_, "")) => Err(PaneError::NoHandle),
+            Some((adapter, handle)) => Ok(Self {
+                adapter: adapter.to_owned(),
+                handle: handle.to_owned(),
+            }),
+        }
     }
 }
 
@@ -389,12 +396,6 @@ impl Display for PaneError {
 }
 
 impl Error for PaneError {}
-
-/// The headless nvim whose terminal runs the actor's pi.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NvimServer {
-    pub socket: PathBuf,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -457,7 +458,7 @@ pub enum Tools {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    /// nvim and pi are starting, and pi hasn't connected yet.
+    /// Its terminal and pi are starting, and pi hasn't connected yet.
     Starting,
     Running,
     Idle,
@@ -477,9 +478,7 @@ pub(crate) mod tests {
 
     use uuid::Uuid;
 
-    use super::{
-        Actor, ActorId, Caps, NvimServer, Pane, PaneError, Place, SessionFile, Supervision, Tools,
-    };
+    use super::{Actor, ActorId, Caps, Pane, PaneError, Place, SessionFile, Supervision, Tools};
 
     pub(crate) fn id(n: u128) -> ActorId {
         ActorId::from(Uuid::from_u128(n))
@@ -494,9 +493,9 @@ pub(crate) mod tests {
             SessionFile::try_from(PathBuf::from(format!("/sessions/{n}.jsonl")))
                 .expect("test session files are absolute .jsonl paths"),
             Place::Borrowed(PathBuf::from("/repo")),
-            NvimServer {
-                socket: PathBuf::from(format!("/run/{n}.pipe")),
-            },
+            format!("nvim:/run/{n}.pipe")
+                .parse()
+                .expect("test panes name an adapter and a handle"),
             supervision,
         )
     }

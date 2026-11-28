@@ -1,19 +1,19 @@
 //! `dnd`, the orchestrator of pi actors. The `dnd` binary is the daemon and nothing else: pi and
 //! servery.nvim are its clients, and talk to it only over its socket.
 //!
-//! - [`actor`]: an [`actor::Actor`] is a pi session, its nvim server and its folder, and its one
+//! - [`actor`]: an [`actor::Actor`] is a pi session, the pane its terminal runs in and its folder, and its one
 //!   edge in the supervision tree.
 //! - [`message`]: the [`message::Envelope`]s the daemon routes between actors and the user.
 //! - [`command`]: what a client asks the daemon to do.
 //! - [`wire`]: the lines on the daemon's socket that carry commands, messages and pi's events.
 //! - [`daemon`]: the registry and the rules that change it, acting through a [`host::Host`].
-//! - [`host`]: the trait behind which the daemon reaches jj, nvim and connected pis.
+//! - [`host`]: the trait behind which the daemon reaches jj, terminals and connected pis.
 //! - [`store`]: the port, and its adapters, that keep the daemon's state across restarts.
 //!
 //! ```text
-//!  servery.nvim ─┐                       ┌─ pi (Orc) ── nvim ── folder
-//!                ├── dnd.sock ── daemon ─┼─ pi (goblin) ── nvim ── jj workspace
-//!  pi ───────────┘                       └─ pi (goblin) ── nvim ── borrowed folder
+//!  servery.nvim ─┐                       ┌─ pi (Orc) ── pane ── folder
+//!                ├── dnd.sock ── daemon ─┼─ pi (goblin) ── pane ── jj workspace
+//!  pi ───────────┘                       └─ pi (goblin) ── pane ── borrowed folder
 //! ```
 
 pub mod actor;

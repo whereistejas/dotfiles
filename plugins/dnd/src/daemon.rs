@@ -6,7 +6,7 @@
 //! back as a [`Refusal`].
 //!
 //! ```text
-//!   Command ──from_*───▶ ┌────────────────────┐ ──▶ Host: workspaces, nvim, pi
+//!   Command ──from_*───▶ ┌────────────────────┐ ──▶ Host: workspaces, panes, pi
 //!   Hello ───connected─▶ │ Daemon             │ ──▶ Host::push: Deliver, Supervision
 //!   PiLine ──accepted, ─▶ │  actors: the tree  │
 //!            consumed,   │  messages: Tracked │
@@ -179,15 +179,15 @@ impl<H: Host> Daemon<H> {
                     cwd: place.cwd().to_owned(),
                     model,
                 };
-                let nvim = self.host.launch(&launch)?;
-                Ok((launch, nvim))
+                let pane = self.host.launch(&launch)?;
+                Ok((launch, pane))
             });
-        let (launch, nvim) = match launched {
+        let (launch, pane) = match launched {
             Ok(launched) => launched,
             Err(error) => return Err(self.undo_place(&place, error).into()),
         };
 
-        let actor = Actor::new(launch.actor, name, launch.session, place, nvim, supervision);
+        let actor = Actor::new(launch.actor, name, launch.session, place, pane, supervision);
         let task = Envelope::address(task, from, &actor, self.host.now());
         self.state.actors.insert(launch.actor, actor);
         self.deliver(task);
@@ -222,8 +222,8 @@ impl<H: Host> Daemon<H> {
             cwd: actor.place().cwd().to_owned(),
             model: None,
         };
-        let nvim = self.host.launch(&launch)?;
-        self.actor_mut(&id).restart(nvim);
+        let pane = self.host.launch(&launch)?;
+        self.actor_mut(&id).restart(pane);
 
         Ok(Response::Done)
     }
@@ -283,7 +283,7 @@ impl<H: Host> Daemon<H> {
 
         for id in doomed {
             let actor = &self.state.actors[&id];
-            self.host.stop(actor.nvim())?;
+            self.host.stop(actor.pane())?;
             match actor.place() {
                 Place::Borrowed(_) => {}
                 Place::Owned(workspace) => self.host.remove_workspace(workspace)?,
@@ -306,7 +306,7 @@ impl<H: Host> Daemon<H> {
             name,
             session,
             cwd,
-            nvim,
+            pane,
         } = hello;
 
         if !self.state.actors.contains_key(&id) {
@@ -319,7 +319,7 @@ impl<H: Host> Daemon<H> {
                 free.name,
                 session,
                 Place::Borrowed(cwd),
-                nvim,
+                pane,
                 Supervision::Free,
             );
             self.state.actors.insert(id, actor);
@@ -390,7 +390,7 @@ impl<H: Host> Daemon<H> {
         }
     }
 
-    /// The actor's pi or nvim died.
+    /// The actor's pi or its terminal died.
     pub fn exited(&mut self, actor: &ActorId, exit: Exit) {
         let Some(dead) = self.state.actors.get_mut(actor) else {
             return;
@@ -630,8 +630,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::actor::{
-        Actor, ActorId, Caps, Exit, Name, NvimServer, Place, SessionFile, Status, Supervision,
-        Workspace,
+        Actor, ActorId, Caps, Exit, Name, Pane, Place, SessionFile, Status, Supervision, Workspace,
     };
     use crate::command::{ActorCommand, Context, Folder, Spawn, Target, UserCommand};
     use crate::host::{Host, HostError, Launch};
@@ -646,8 +645,8 @@ mod tests {
         next: u128,
         calls: Vec<Call>,
         failing_launch: bool,
-        /// The nvim server whose stop fails.
-        failing_stop: Option<PathBuf>,
+        /// The pane whose stop fails.
+        failing_stop: Option<Pane>,
         launched: HashMap<ActorId, Launch>,
     }
 
@@ -656,7 +655,7 @@ mod tests {
         AddWorkspace(Name),
         RemoveWorkspace(PathBuf),
         Launch(ActorId),
-        Stop(PathBuf),
+        Stop(Pane),
         Push(ActorId, DaemonLine),
     }
 
@@ -674,7 +673,7 @@ mod tests {
                 name: launch.name.clone(),
                 session: launch.session.clone(),
                 cwd: launch.cwd.clone(),
-                nvim: nvim(actor),
+                pane: pane(actor),
             }
         }
 
@@ -742,22 +741,22 @@ mod tests {
             Ok((ActorId::from(Uuid::from_u128(n)), session))
         }
 
-        fn launch(&mut self, launch: &Launch) -> Result<NvimServer, HostError> {
+        fn launch(&mut self, launch: &Launch) -> Result<Pane, HostError> {
             if self.failing_launch {
-                return Err(HostError("nvim didn't start".to_owned()));
+                return Err(HostError("the terminal didn't start".to_owned()));
             }
 
             self.calls.push(Call::Launch(launch.actor));
             self.launched.insert(launch.actor, launch.clone());
-            Ok(nvim(&launch.actor))
+            Ok(pane(&launch.actor))
         }
 
-        fn stop(&mut self, nvim: &NvimServer) -> Result<(), HostError> {
-            if self.failing_stop.as_ref() == Some(&nvim.socket) {
-                return Err(HostError("nvim didn't stop".to_owned()));
+        fn stop(&mut self, pane: &Pane) -> Result<(), HostError> {
+            if self.failing_stop.as_ref() == Some(pane) {
+                return Err(HostError("the terminal didn't stop".to_owned()));
             }
 
-            self.calls.push(Call::Stop(nvim.socket.clone()));
+            self.calls.push(Call::Stop(pane.clone()));
             Ok(())
         }
 
@@ -779,10 +778,10 @@ mod tests {
         }
     }
 
-    fn nvim(actor: &ActorId) -> NvimServer {
-        NvimServer {
-            socket: PathBuf::from(format!("/run/{actor:?}.pipe")),
-        }
+    fn pane(actor: &ActorId) -> Pane {
+        format!("nvim:/run/{actor}.pipe")
+            .parse()
+            .expect("test panes name an adapter and a handle")
     }
 
     fn name(name: &str) -> Name {
@@ -836,7 +835,7 @@ mod tests {
             name: name(&format!("orc-{n}")),
             session,
             cwd: PathBuf::from("/repo"),
-            nvim: nvim(&id),
+            pane: pane(&id),
         });
         id
     }
@@ -1564,10 +1563,10 @@ mod tests {
             .expect("the user closes anything");
 
         let expected = [
-            Call::Stop(nvim(&reader).socket),
-            Call::Stop(nvim(&owner).socket),
+            Call::Stop(pane(&reader)),
+            Call::Stop(pane(&owner)),
             Call::RemoveWorkspace(PathBuf::from("/code/repo-owner")),
-            Call::Stop(nvim(&orc).socket),
+            Call::Stop(pane(&orc)),
         ];
         assert_eq!(daemon.host().effects()[before..], expected);
         assert_eq!(listed(&mut daemon), []);
@@ -1601,7 +1600,7 @@ mod tests {
             name: name(called),
             session,
             cwd: PathBuf::from("/repo"),
-            nvim: nvim(&id),
+            pane: pane(&id),
         });
         id
     }
@@ -1667,7 +1666,7 @@ mod tests {
         let orc = orc(&mut daemon, 1);
         let middle = goblin(&mut daemon, &orc, "middle");
         let leaf = goblin(&mut daemon, &middle, "leaf");
-        daemon.host_mut().failing_stop = Some(nvim(&middle).socket);
+        daemon.host_mut().failing_stop = Some(pane(&middle));
 
         let closed = daemon.from_user(UserCommand::Close(Target::Id(orc)));
 

@@ -229,7 +229,7 @@ pub enum Body {
     },
     /// To the parent, at every settle of a supervised actor.
     Report(Outcome),
-    /// To the parent, when a goblin's pi or nvim dies.
+    /// To the parent, when a goblin's pi or its terminal dies.
     Down {
         actor: ActorId,
         exit: Exit,

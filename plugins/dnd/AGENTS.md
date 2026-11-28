@@ -1,7 +1,7 @@
 # dnd
 
-The orchestrator for pi actors: each actor is a pi session, the nvim server its terminal runs in,
-and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
+The orchestrator for pi actors: each actor is a pi session, the pane its terminal runs in (a Rex
+block or an nvim server, through a terminal adapter), and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
 between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and
 servery.nvim are its clients, and talk to it over its socket. Today the crate holds the types and
 the daemon core (`Daemon`), tested against a fake `Host`, and the `Store` port with its SQLite

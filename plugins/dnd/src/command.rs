@@ -26,7 +26,7 @@ use crate::message::Outgoing;
 pub enum UserCommand {
     /// Starts a new root.
     Start(Spawn),
-    /// Restarts a dead actor's nvim and pi in its folder. Its parent stays as it was.
+    /// Restarts a dead actor's terminal and pi in its folder. Its parent stays as it was.
     Resume(Target),
     Send {
         to: Target,

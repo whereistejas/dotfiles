@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use rusqlite::Connection;
 use serde::Deserialize;
 
-use crate::actor::{Actor, ActorId, Name, NvimServer, Place, SessionFile, Status, Supervision};
+use crate::actor::{Actor, ActorId, Name, Pane, Place, SessionFile, Status, Supervision};
 use crate::daemon::State;
 use crate::message::{Body, Envelope, MessageId, Sender, Tracked};
 
@@ -122,7 +122,7 @@ struct ActorRow {
     name: Name,
     session: SessionFile,
     place: Place,
-    nvim: NvimServer,
+    pane: Pane,
     supervision: Supervision,
     status: Status,
 }
@@ -134,11 +134,11 @@ impl ActorRow {
             name,
             session,
             place,
-            nvim,
+            pane,
             supervision,
             status,
         } = self;
-        let mut actor = Actor::new(id, name, session, place, nvim, supervision);
+        let mut actor = Actor::new(id, name, session, place, pane, supervision);
 
         match status {
             Status::Starting => {}
