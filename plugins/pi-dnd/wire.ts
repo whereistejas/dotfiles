@@ -70,6 +70,8 @@ export interface Envelope {
 	from: Sender;
 	to: ActorId;
 	body: Body;
+	/** serde's form of a `SystemTime`. */
+	at: { secs_since_epoch: number; nanos_since_epoch: number };
 }
 
 export type Body =

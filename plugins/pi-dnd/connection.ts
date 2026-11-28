@@ -1,3 +1,5 @@
+import net from "node:net";
+
 import type { ActorCommand, DaemonLine, Hello, PiLine, Response } from "./wire.ts";
 
 export type Pushed = Exclude<DaemonLine, { response: Response }>;
@@ -11,29 +13,89 @@ export interface ConnectionOptions {
 	backoff?: { first: number; max: number };
 }
 
+type Pending = { resolve: (response: Response) => void; reject: (error: Error) => void };
+
 /**
  * A pi's connection to the daemon. It keeps trying while the daemon is down and says hello on every connect, and
  * never makes pi wait: lines sent meanwhile go out after the next hello, and a command fails at once.
  */
 export class Connection {
+	private readonly options: ConnectionOptions;
+	private readonly backoff: { first: number; max: number };
+	private socket: net.Socket | undefined;
+	private connected = false;
+	private stopped = true;
+	private wait: number;
+	private retry: NodeJS.Timeout | undefined;
+	private readonly unsent: PiLine[] = [];
+	private readonly pending: Pending[] = [];
+
 	constructor(options: ConnectionOptions) {
-		throw new Error("todo");
+		this.options = options;
+		this.backoff = options.backoff ?? { first: 250, max: 5000 };
+		this.wait = this.backoff.first;
 	}
 
 	start(): void {
-		throw new Error("todo");
+		this.stopped = false;
+		this.connect();
 	}
 
 	stop(): void {
-		throw new Error("todo");
+		this.stopped = true;
+		clearTimeout(this.retry);
+		this.socket?.destroy();
 	}
 
 	send(line: PiLine): void {
-		throw new Error("todo");
+		if (this.connected) this.write(line);
+		else this.unsent.push(line);
 	}
 
 	/** The daemon answers commands in the order it gets them. */
 	command(command: ActorCommand): Promise<Response> {
-		throw new Error("todo");
+		if (!this.connected) return Promise.reject(new Error(`the dnd daemon isn't running: nothing listens on ${this.options.socket}`));
+		return new Promise((resolve, reject) => {
+			this.pending.push({ resolve, reject });
+			this.write({ command });
+		});
+	}
+
+	private connect() {
+		const socket = net.createConnection(this.options.socket);
+		this.socket = socket;
+		let buffer = "";
+
+		socket.on("connect", () => {
+			this.connected = true;
+			this.wait = this.backoff.first;
+			this.write({ pi: this.options.hello() });
+			for (const line of this.unsent.splice(0)) this.write(line);
+		});
+		socket.on("data", (data) => {
+			buffer += data.toString();
+			for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+				this.receive(JSON.parse(buffer.slice(0, end)) as DaemonLine);
+				buffer = buffer.slice(end + 1);
+			}
+		});
+		// A `close` follows every error, and handles it.
+		socket.on("error", () => {});
+		socket.on("close", () => {
+			this.connected = false;
+			for (const { reject } of this.pending.splice(0)) reject(new Error("the dnd daemon went away before it answered"));
+			if (this.stopped) return;
+			this.retry = setTimeout(() => this.connect(), this.wait);
+			this.wait = Math.min(this.wait * 2, this.backoff.max);
+		});
+	}
+
+	private receive(line: DaemonLine) {
+		if (typeof line === "object" && "response" in line) this.pending.shift()?.resolve(line.response);
+		else this.options.onLine(line);
+	}
+
+	private write(line: unknown) {
+		this.socket?.write(`${JSON.stringify(line)}\n`);
 	}
 }

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { TOOL_NAME } from "./tool.ts";
 import type { Supervision } from "./wire.ts";
 
 export interface PolicyContext {
@@ -30,10 +31,15 @@ const SKILL_CLI_READ = new Set(["read", "search", "fetch", "checkout-info", "lis
 const SKILL_CLIS = new Set(["jira-cli", "gitlab-mr", "fetch-review-comments"]);
 const GH_READ = new Set(["view", "list", "status", "diff", "checks", "browse", "search"]);
 const KUBECTL_READ = new Set(["get", "describe", "logs", "explain", "api-resources", "api-versions", "version", "top", "cluster-info"]);
+const GIT_VALUE_FLAGS = ["-C", "-c", "--git-dir", "--work-tree"];
+const JJ_VALUE_FLAGS = ["-R", "--repository", "--at-op", "--at-operation", "--color", "--config", "--config-file"];
 const AWS_READ_OP = /^(describe|list|get|head|search|lookup|scan|query|batch-get|filter|validate|help|wait|select)/;
 
 /** Runs a program to completion: its exit code and what it printed on stdout and stderr. */
 export type Runner = (program: string, args: string[], cwd: string) => Promise<{ code: number; output: string }>;
+
+/** Folders a goblin may always write to, besides jj working copies. */
+export const TEMP_ROOTS = ["/tmp", "/private/tmp", fs.realpathSync(os.tmpdir())];
 
 /**
  * Why a tool call must be blocked under `supervision`, if it must. A free actor runs under no policy. A supervised one
@@ -47,7 +53,79 @@ export async function blockReason(
 	ctx: PolicyContext,
 	run: Runner,
 ): Promise<string | undefined> {
-	throw new Error("todo");
+	if (supervision === "free") return undefined;
+	const { caps } = supervision.supervised;
+
+	if (caps.tools !== "all" && !caps.tools.only.includes(toolName)) {
+		return `the tool ${toolName} isn't among this goblin's tools (${caps.tools.only.join(", ") || "none"})`;
+	}
+	if (toolName === TOOL_NAME) {
+		const action = String(input.action ?? "");
+		return (action === "spawn" || action === "adopt") && !caps.subagents
+			? `dnd ${action} needs the subagents cap`
+			: undefined;
+	}
+
+	const base = checkToolCall(toolName, input, { ...ctx, allowRemote: true });
+	if (base || toolName !== "bash" || caps.force_push) return base;
+	return forcedPush(String(input.command ?? ""), ctx.cwd, run);
+}
+
+/**
+ * Why a shell command force-pushes, if it does. It sees `git push` and `jj git push` as typed, in each segment of
+ * the command and in the folder the `cd`s before it lead to; a push behind an alias or a script goes unseen.
+ */
+async function forcedPush(command: string, cwd: string, run: Runner): Promise<string | undefined> {
+	for (const push of pushesIn(command, cwd)) {
+		if (push.program === "git") {
+			const forced = forcedGitPush(push.args);
+			if (forced) return `\`${push.segment}\`: ${forced} needs the force_push cap`;
+			continue;
+		}
+
+		if (push.cwd === undefined) return `\`${push.segment}\`: can't tell which folder this push runs in, to dry-run it`;
+		let forced: string | undefined;
+		try {
+			forced = forcedJjPush(await run("jj", [...push.args, "--dry-run"], push.cwd));
+		} catch (error) {
+			forced = `its dry run failed (${error instanceof Error ? error.message : String(error)})`;
+		}
+		if (forced) return `\`${push.segment}\`: ${forced}, which needs the force_push cap`;
+	}
+	return undefined;
+}
+
+interface Push {
+	program: "git" | "jj";
+	/** The words after the program. */
+	args: string[];
+	/** Where it runs, unless a `cd` went somewhere the parser can't follow. */
+	cwd: string | undefined;
+	segment: string;
+}
+
+function pushesIn(command: string, start: string | undefined): Push[] {
+	const pushes: Push[] = [];
+	let cwd = start;
+	for (const segment of splitSegments(command)) {
+		const words = unwrap(tokenize(segment));
+		if (words.length === 0) continue;
+		const program = path.basename(words[0]);
+		const args = words.slice(1);
+
+		if (program === "cd") {
+			const target = args[0] ?? os.homedir();
+			cwd = cwd === undefined || /[$`*?]|^-$/.test(target.replace(/^\$HOME(?=$|\/)/, "")) ? undefined : resolvePath(target, cwd);
+		} else if (SHELLS.has(program) && args.includes("-c") && args[args.indexOf("-c") + 1] !== undefined) {
+			pushes.push(...pushesIn(args[args.indexOf("-c") + 1], cwd));
+		} else if (program === "git" && subcommand(args, GIT_VALUE_FLAGS) === "push") {
+			pushes.push({ program, args, cwd, segment: segment.trim() });
+		} else if (program === "jj") {
+			const [sub, sub2] = afterOptions(args, JJ_VALUE_FLAGS);
+			if (sub === "git" && sub2 === "push") pushes.push({ program, args, cwd, segment: segment.trim() });
+		}
+	}
+	return pushes;
 }
 
 /**
@@ -55,8 +133,27 @@ export async function blockReason(
  * policy, it sees pushes only as typed, not behind aliases or scripts.
  */
 export function forcedGitPush(args: string[]): string | undefined {
-	throw new Error("todo");
+	for (const arg of args) {
+		if (/^--force/.test(arg)) return arg;
+		if (arg === "--mirror" || arg === "--delete" || arg === "--prune") return arg;
+		if (/^-[^-]/.test(arg)) {
+			for (const flag of arg.slice(1)) {
+				// -o takes the rest of the word as its value.
+				if (flag === "o") break;
+				if (flag === "f" || flag === "d") return `-${flag}`;
+			}
+			continue;
+		}
+		if (arg.startsWith("+")) return `the forced refspec ${arg}`;
+		if (arg.startsWith(":")) return `the deleting refspec ${arg}`;
+	}
+	return undefined;
 }
+
+/** What `jj git push` prints for each remote ref it would change, as of jj 0.47. */
+const JJ_CHANGE = /^\s*(?:bookmark|tag): \S+ \[(.+)\]$/;
+const JJ_SAFE_CHANGE = /^(add to |move forward from )/;
+const JJ_HARMLESS = [/^Changes to push to /, /^Dry-run requested, not pushing\.$/, /^Nothing changed\.$/, /^Bookmark \S+ already matches /, /^(Warning|Hint): /, /^Creating bookmark /];
 
 /**
  * Why a `jj git push`, by what its `--dry-run` printed, would move a remote bookmark sideways or backwards or delete
@@ -64,7 +161,18 @@ export function forcedGitPush(args: string[]): string | undefined {
  * its dry run tells. Output it can't classify counts as forced.
  */
 export function forcedJjPush(dryRun: { code: number; output: string }): string | undefined {
-	throw new Error("todo");
+	const lines = dryRun.output.split("\n").filter((line) => line.trim() !== "");
+	if (dryRun.code !== 0) return `its dry run failed (${lines[0] ?? `exit code ${dryRun.code}`})`;
+
+	for (const line of lines) {
+		const change = JJ_CHANGE.exec(line);
+		if (change) {
+			if (!JJ_SAFE_CHANGE.test(change[1])) return `it would ${change[1].replace(/ from .*| to .*/, "")} \`${line.trim()}\``;
+			continue;
+		}
+		if (!JJ_HARMLESS.some((harmless) => harmless.test(line))) return `its dry run printed something unknown (\`${line.trim()}\`)`;
+	}
+	return undefined;
 }
 
 /** Returns a reason when the tool call must be blocked in a background worker. */
@@ -129,7 +237,7 @@ function checkProgram(program: string, args: string[], cwd: string, roots: strin
 		case "rsync":
 			return args.some((a) => !a.startsWith("-") && /^[^/]*:/.test(a)) ? "rsync to a remote host" : undefined;
 		case "git": {
-			const sub = subcommand(args, ["-C", "-c", "--git-dir", "--work-tree"]);
+			const sub = subcommand(args, GIT_VALUE_FLAGS);
 			if (sub === "remote" || sub === "branch" || sub === "tag" || sub === "config") {
 				return args.length <= 2 || args.includes("-v") || args.includes("--list") || args.includes("-l") || args.includes("--get")
 					? undefined
@@ -139,7 +247,7 @@ function checkProgram(program: string, args: string[], cwd: string, roots: strin
 			return sub && GIT_READ.has(sub) ? undefined : `git ${sub ?? ""} isn't a read; use jj (and never push)`;
 		}
 		case "jj": {
-			const rest = afterOptions(args, ["-R", "--repository", "--at-op", "--at-operation", "--color", "--config", "--config-file"]);
+			const rest = afterOptions(args, JJ_VALUE_FLAGS);
 			const [sub, sub2] = rest;
 			if (sub === "git" && sub2 === "push" && allowRemote) return undefined;
 			if (sub === "git" && (sub2 === "push" || sub2 === "remote")) return `jj git ${sub2} writes to or changes a remote`;

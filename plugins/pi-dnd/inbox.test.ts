@@ -19,7 +19,7 @@ function fake() {
 	return { calls, sent, inbox: new Inbox(pi, (line) => sent.push(line)) };
 }
 
-const envelope = (id: string, body: Body, from: Sender = { actor: ORC }): Envelope => ({ id, from, to: GOBLIN, body });
+const envelope = (id: string, body: Body, from: Sender = { actor: ORC }): Envelope => ({ id, from, to: GOBLIN, body, at: { secs_since_epoch: 0, nanos_since_epoch: 0 } });
 
 const answered = { answered: { text: "All green", transcript: "/s/goblin.jsonl" } };
 

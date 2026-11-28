@@ -1,4 +1,4 @@
-import type { ActorCommand, Response } from "./wire.ts";
+import type { Actor, ActorCommand, Caps, Outgoing, Response } from "./wire.ts";
 
 export const TOOL_NAME = "dnd";
 
@@ -28,10 +28,68 @@ export interface Here {
 }
 
 export function toCommand(params: DndParams, here: Here): ActorCommand {
-	throw new Error("todo");
+	const { action } = params;
+	const need = (field: "name" | "target" | "task" | "message"): string => {
+		const value = params[field]?.trim();
+		if (!value) throw new Error(`${action} needs a ${field}`);
+		return value;
+	};
+	const outgoing = (text: string): Outgoing => ({ id: here.messageId(), text, when_busy: params.when_busy ?? "steer" });
+
+	switch (action) {
+		case "spawn": {
+			const name = need("name");
+			const task = outgoing(need("task"));
+			const context = params.fresh ? "fresh" : { fork: here.fork() };
+			const folder = params.write ? { new_workspace: { from: here.cwd } } : { borrow: here.cwd };
+			return { spawn: { name, context, folder, ...(params.model ? { model: params.model } : {}), task, caps: caps(params) } };
+		}
+		case "adopt":
+			return { adopt: { actor: need("target"), caps: caps(params) } };
+		case "send": {
+			const to = need("target");
+			return { send: { to, message: outgoing(need("message")) } };
+		}
+		case "list":
+			return "list";
+		case "free":
+			return { free: need("target") };
+		case "resume":
+			return { resume: need("target") };
+		case "peek":
+			return { peek: need("target") };
+		case "close":
+			return { close: need("target") };
+	}
+}
+
+function caps(params: DndParams): Caps {
+	return {
+		force_push: params.force_push ?? false,
+		subagents: params.subagents ?? false,
+		tools: params.tools ? { only: params.tools } : "all",
+	};
 }
 
 /** The daemon's answer as the tool's result. A refusal fails the call. */
 export function describe(response: Response): string {
-	throw new Error("todo");
+	if (response === "done") return "Done.";
+	if ("refused" in response) throw new Error(`dnd refused: ${response.refused}`);
+	if ("spawned" in response) return `Spawned ${response.spawned}. Its reports arrive here as messages; don't wait for them.`;
+	if ("progress" in response) return response.progress;
+	if (response.actors.length === 0) return "No actors.";
+
+	const names = new Map(response.actors.map((actor) => [actor.id, actor.name]));
+	return response.actors.map((actor) => listing(actor, names)).join("\n");
+}
+
+function listing(actor: Actor, names: Map<string, string>): string {
+	const status =
+		typeof actor.status === "string"
+			? actor.status
+			: `dead (${actor.status.dead.code === null ? "killed" : `exit ${actor.status.dead.code}`})`;
+	const supervision =
+		actor.supervision === "free" ? "free" : `goblin of ${names.get(actor.supervision.supervised.parent) ?? actor.supervision.supervised.parent}`;
+	const place = "borrowed" in actor.place ? actor.place.borrowed : `${actor.place.owned.dir} (workspace of ${actor.place.owned.source})`;
+	return `${actor.name} ${actor.id}  ${status}  ${supervision}  ${place}  ${actor.pane}`;
 }

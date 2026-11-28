@@ -1,0 +1,112 @@
+# pi-dnd — spec
+
+A pi session takes part in dnd through this extension. The daemon (`../dnd/`) keeps the
+tree of actors and routes the messages between them; the extension is its hands inside pi.
+It tells the daemon who this pi is, turns what the daemon delivers into messages in the
+conversation, reports back when a run ends, holds a goblin to the caps it was granted, and
+gives the agent a `dnd` tool to command other actors.
+
+## The connection
+
+On `session_start` the extension sets `DND_ACTOR` to the session id in pi's own
+environment, which bash children inherit, so the daemon can tell whose processes they are.
+Then it connects to `~/.local/state/dnd/dnd.sock` (or `$DND_SOCKET`) and says hello:
+
+```json
+{"pi":{"actor":"<session id>","name":"<name>","session":"<session file>","cwd":"<cwd>","pane":"rex:<$REX_BLOCK>"}}
+```
+
+The pane is `rex:$REX_BLOCK` in Rex, else `nvim:$NVIM`. A pi in neither, or without a
+saved session, has nowhere the daemon could reach it, and stays off the socket. The name is
+the session name with whitespace turned into dashes, or `<cwd basename>-<last 8 characters
+of the id>`.
+
+While the daemon is down the extension retries with backoff (250 ms, doubling up to 5 s)
+and says hello again on every connect, under the session's current name. Lines pi sends
+meanwhile wait and go out after the hello; a `dnd` tool call fails at once. Nothing ever
+waits on the daemon.
+
+## Lines
+
+Everything after the hello is JSON lines, one object with one key each (serde's external
+tagging). The daemon pushes:
+
+| Line          | Effect                                                                     |
+|---------------|----------------------------------------------------------------------------|
+| `supervision` | Replaces the policy: `free`, or `supervised` under its effective caps.     |
+| `renamed`     | Sets the session name; the next hello uses it.                             |
+| `deliver`     | A message for this pi; see below.                                          |
+| `response`    | The answer to the oldest command not yet answered.                         |
+
+pi sends `accepted`, `consumed` and `settled` about deliveries and runs, and `command`
+from the `dnd` tool.
+
+## Deliveries
+
+| Body      | Shown as                                                        | Starts a turn |
+|-----------|-----------------------------------------------------------------|---------------|
+| `input`   | the text as written: from the user or this actor's parent      | yes           |
+| `request` | `<session-message from="<id>" kind="request">`                  | yes           |
+| `reply`   | `<session-message from="<id>" kind="reply">`, with the transcript | yes         |
+| `report`  | `<goblin-report from="<id>" state="answered\|cancelled">`       | yes           |
+| `down`    | `<goblin-notice actor="<id>">` with the exit code and last output | yes         |
+| `notice`  | `<goblin-notice>` (freed, adopted), as a custom message          | no            |
+
+Input and requests go in with `sendUserMessage`, steered or queued as a follow-up by their
+`when_busy`; replies, reports and downs are steered. A notice is a displayed custom
+message that waits for the next turn.
+
+pi acknowledges each delivery:
+
+1. `accepted(id)` as soon as it hands the message to pi. The daemon delivers a message
+   again on every connect until it hears this, so the extension remembers the ids it took
+   and only acknowledges a repeat.
+2. `consumed(id)` when the message reaches the conversation (its `message_start`), which
+   is when the model sees it. A notice starts no turn and is never consumed.
+3. `settled(outcome)` on every `agent_settled`, whatever started the run. The daemon
+   reports it to the parent and answers with it the requests the run consumed.
+
+The outcome is `answered` with the run's newest answer and the session file as its
+transcript, or `cancelled` with whatever the run answered before an abort. An answer from
+before the run is never reported.
+
+## Policy
+
+A free actor runs under no policy. A supervised one works under the base policy: it may
+commit, push and write MRs, and write only inside jj working copies and temporary folders
+(pi-branch's `checkToolCall`, with remote writes allowed). The `tool_call` hook blocks
+anything else, naming the reason. Its effective caps then add or narrow:
+
+- `tools`: `only` lists the only tools it may call.
+- `subagents`: needed for the `dnd` tool's `spawn` and `adopt`. The daemon refuses them
+  too; the hook only saves the round trip. The other `dnd` actions are always allowed.
+- `force_push`: needed to rewrite or delete a remote branch. A `git push` is forced with
+  `-f`, `--force*`, `--mirror`, `--delete`, `-d`, `--prune`, or a refspec starting with
+  `+` or `:`. `jj git push` has no force flag and always overwrites like
+  `--force-with-lease`, so the hook runs it with `--dry-run` in the folder the command's
+  `cd`s lead to, and blocks it when it would move a bookmark sideways or backwards or
+  delete one. It also blocks when the dry run fails or times out (30 s), prints a line it
+  can't classify, or the folder can't be told.
+
+The hook reads commands as typed: a push behind an alias or a script goes unseen.
+
+Until the daemon says otherwise a pi is free, and it keeps the last supervision it heard
+while the daemon is away.
+
+## The `dnd` tool
+
+One action per call, each an `ActorCommand` on the wire; the tool returns the daemon's
+`response`, and a `refused` fails the call.
+
+| Action   | Needs            | Sends                                                                  |
+|----------|------------------|------------------------------------------------------------------------|
+| `spawn`  | `name`, `task`   | a fork of this session (or `fresh`), in this folder (or a new workspace with `write`), under the caps given |
+| `adopt`  | `target`         | under the caps given                                                   |
+| `send`   | `target`, `message` | with `when_busy`, default `steer`                                   |
+| `free`, `resume`, `peek`, `close` | `target` |                                                   |
+| `list`   |                  |                                                                        |
+
+The caps default to none (`tools: all`); `model` defaults to this session's model and
+thinking level. A fork is written by the extension, as pi-branch did: the active path up to
+now, without the `dnd` calls, notices, or tool calls left without a result, and without
+signed thinking. Each outgoing message gets a fresh UUID as its id.

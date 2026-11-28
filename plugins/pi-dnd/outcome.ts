@@ -7,9 +7,11 @@ export interface Entry {
 	message?: { role: string; content?: unknown; stopReason?: string };
 }
 
+type Block = { type: string; text?: string };
+
 /** The newest assistant message on the branch. */
 export function lastAnswer(branch: Entry[]): Entry | undefined {
-	throw new Error("todo");
+	return branch.findLast((entry) => entry.type === "message" && entry.message?.role === "assistant");
 }
 
 /**
@@ -17,9 +19,16 @@ export function lastAnswer(branch: Entry[]): Entry | undefined {
  * id of the newest answer when the run started, which belongs to an earlier run.
  */
 export function outcome(branch: Entry[], before: string | undefined, aborted: boolean, transcript: string): Outcome {
-	throw new Error("todo");
+	const last = lastAnswer(branch);
+	const own = last && last.id !== before ? last : undefined;
+	const text = own ? textOf(own.message?.content) : "";
+
+	if (aborted) return { cancelled: { partial: text || null } };
+	return { answered: { text: text || `(no text; stop reason: ${own?.message?.stopReason ?? "none"})`, transcript } };
 }
 
 export function textOf(content: unknown): string {
-	throw new Error("todo");
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return (content as Block[]).flatMap((b) => (b.type === "text" && b.text !== undefined ? [b.text] : [])).join("\n");
 }

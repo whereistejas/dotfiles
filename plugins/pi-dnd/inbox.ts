@@ -1,4 +1,4 @@
-import type { Envelope, MessageId, PiLine } from "./wire.ts";
+import type { Body, Envelope, Exit, MessageId, Outcome, PiLine, Sender } from "./wire.ts";
 
 /** The parts of pi's ExtensionAPI the inbox uses. */
 export interface InboxPi {
@@ -18,16 +18,80 @@ export const MESSAGE_TAG = "session-message";
  * Consumed once it reaches the conversation, which is when the model sees it.
  */
 export class Inbox {
+	private readonly pi: InboxPi;
+	private readonly send: (line: PiLine) => void;
+	/** Every message pi took, since the daemon delivers one again until it hears it was accepted. */
+	private readonly taken = new Set<MessageId>();
+	/** Messages waiting to reach the conversation, oldest first. */
+	private readonly unseen: { id: MessageId; text: string }[] = [];
+
 	constructor(pi: InboxPi, send: (line: PiLine) => void) {
-		throw new Error("todo");
+		this.pi = pi;
+		this.send = send;
 	}
 
 	deliver(envelope: Envelope): void {
-		throw new Error("todo");
+		const { id } = envelope;
+		if (!this.taken.has(id)) {
+			this.take(envelope);
+			this.taken.add(id);
+		}
+		this.send({ accepted: id });
 	}
 
 	/** A user message reached the conversation. */
 	seen(text: string): void {
-		throw new Error("todo");
+		const index = this.unseen.findIndex((message) => message.text === text);
+		if (index < 0) return;
+		const [{ id }] = this.unseen.splice(index, 1);
+		this.send({ consumed: id });
 	}
+
+	private take({ id, from, body }: Envelope) {
+		const text = render(from, body);
+		if ("notice" in body) {
+			this.pi.sendMessage({ customType: NOTICE_TYPE, content: text, display: true, details: { id } }, { triggerTurn: false });
+			return;
+		}
+
+		const whenBusy = "input" in body ? body.input.when_busy : "request" in body ? body.request.when_busy : "steer";
+		this.unseen.push({ id, text });
+		this.pi.sendUserMessage(text, { deliverAs: whenBusy === "queue" ? "followUp" : "steer" });
+	}
+}
+
+function render(from: Sender, body: Body): string {
+	const sender = typeof from === "string" ? from : from.actor;
+	if ("input" in body) return body.input.text;
+	if ("request" in body) {
+		return tag(MESSAGE_TAG, { from: sender, kind: "request" }, `${body.request.text}\n\nYour answer at the end of this run goes back to them.`);
+	}
+	if ("reply" in body) return tag(MESSAGE_TAG, { from: sender, kind: "reply" }, outcomeText(body.reply.outcome));
+	if ("report" in body) {
+		const state = "answered" in body.report ? "answered" : "cancelled";
+		return tag(REPORT_TAG, { from: sender, state }, outcomeText(body.report));
+	}
+	if ("down" in body) return tag(NOTICE_TAG, { actor: body.down.actor }, downText(body.down.exit));
+	const notice = body.notice;
+	const text =
+		notice === "freed"
+			? "You were freed: you answer to nobody now and run under no policy."
+			: `You were adopted by ${notice.adopted.by}: you report to it at the end of every run.`;
+	return tag(NOTICE_TAG, {}, text);
+}
+
+function outcomeText(outcome: Outcome): string {
+	if ("answered" in outcome) return `${outcome.answered.text}\n\nFull transcript: ${outcome.answered.transcript}`;
+	const partial = outcome.cancelled.partial;
+	return partial ? `Cancelled; work may be incomplete. Partial output:\n${partial}` : "Cancelled before answering.";
+}
+
+function downText(exit: Exit): string {
+	const how = exit.code === null ? "was killed" : `exited with code ${exit.code}`;
+	return exit.tail.length > 0 ? `Its pi ${how}. Its last output:\n${exit.tail.join("\n")}` : `Its pi ${how}.`;
+}
+
+function tag(name: string, attributes: Record<string, string>, text: string): string {
+	const attrs = Object.entries(attributes).map(([key, value]) => ` ${key}="${value}"`).join("");
+	return `<${name}${attrs}>\n${text}\n</${name}>`;
 }
