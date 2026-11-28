@@ -122,7 +122,7 @@ vim.api.nvim_create_autocmd("PackChanged", {
 
 vim.pack.add({
 	-- Theme (loaded first so colorscheme is set before other plugins)
-	"https://github.com/rebelot/kanagawa.nvim",
+	{ src = "https://github.com/catppuccin/nvim", name = "catppuccin" },
 	"https://github.com/junegunn/goyo.vim",
 
 	"https://github.com/wsdjeg/vim-fetch",
@@ -301,10 +301,8 @@ end
 -- =============================================================================
 
 -- Theme
--- No gutter background: Snacks' picker trees and servery's icons link to LineNr
--- and CursorLineNr, which would otherwise paint it inside floats.
-require("kanagawa").setup({ colors = { theme = { all = { ui = { bg_gutter = "none" } } } } })
-vim.cmd("colorscheme kanagawa")
+require("catppuccin").setup({ background = { light = "latte", dark = "mocha" } })
+vim.cmd("colorscheme catppuccin")
 
 -- mini.diff — gutter change markers. Uses a jj-aware source that diffs the
 -- buffer against jj's working-copy parent `@-`, so signs work in jj workspaces
