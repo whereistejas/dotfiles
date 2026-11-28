@@ -662,6 +662,7 @@ mod tests {
         failing_launch: bool,
         /// The pane whose stop fails.
         failing_stop: Option<Pane>,
+        failing_rehome: bool,
         launched: HashMap<ActorId, Launch>,
     }
 
@@ -671,6 +672,8 @@ mod tests {
         RemoveWorkspace(PathBuf),
         Launch(ActorId),
         Stop(Pane),
+        /// A pane, and the pane it moves beside.
+        Rehome(Pane, Option<Pane>),
         Push(ActorId, DaemonLine),
     }
 
@@ -703,6 +706,7 @@ mod tests {
                     | Call::RemoveWorkspace(_)
                     | Call::Launch(_)
                     | Call::Stop(_)
+                    | Call::Rehome(..)
                     | Call::Push(..) => None,
                 })
                 .collect()
@@ -719,6 +723,7 @@ mod tests {
                     | Call::RemoveWorkspace(_)
                     | Call::Launch(_)
                     | Call::Stop(_)
+                    | Call::Rehome(..)
                     | Call::Push(..) => None,
                 })
                 .collect()
@@ -772,6 +777,16 @@ mod tests {
             }
 
             self.calls.push(Call::Stop(pane.clone()));
+            Ok(())
+        }
+
+        fn rehome(&mut self, pane: &Pane, _: &Name, near: Option<&Pane>) -> Result<(), HostError> {
+            if self.failing_rehome {
+                return Err(HostError("the window didn't move".to_owned()));
+            }
+
+            self.calls
+                .push(Call::Rehome(pane.clone(), near.cloned()));
             Ok(())
         }
 
@@ -1531,6 +1546,93 @@ mod tests {
     }
 
     #[test]
+    fn adopting_moves_the_live_subtree_beside_the_adopter_parents_first() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let stray = orc_peer(&mut daemon);
+        let child = goblin(&mut daemon, &stray, "child");
+        let grandchild = goblin(&mut daemon, &child, "grandchild");
+        let dead = goblin(&mut daemon, &stray, "dead");
+        daemon.exited(&dead, exit());
+        let before = daemon.host().effects().len();
+
+        daemon
+            .from_actor(
+                &orc,
+                ActorCommand::Adopt {
+                    actor: Target::Id(stray),
+                    caps: Caps::default(),
+                },
+            )
+            .expect("the adopt succeeds");
+
+        let expected = [
+            Call::Rehome(pane(&stray), Some(pane(&orc))),
+            Call::Rehome(pane(&child), Some(pane(&stray))),
+            Call::Rehome(pane(&grandchild), Some(pane(&child))),
+        ];
+        assert_eq!(daemon.host().effects()[before..], expected);
+    }
+
+    #[test]
+    fn freeing_moves_the_subtree_into_a_terminal_of_its_own() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let child = goblin(&mut daemon, &orc, "child");
+        let grandchild = goblin(&mut daemon, &child, "grandchild");
+        let before = daemon.host().effects().len();
+
+        daemon
+            .from_actor(&orc, ActorCommand::Free(Target::Id(child)))
+            .expect("a parent frees its goblin");
+
+        let expected = [
+            Call::Rehome(pane(&child), None),
+            Call::Rehome(pane(&grandchild), Some(pane(&child))),
+        ];
+        assert_eq!(daemon.host().effects()[before..], expected);
+    }
+
+    #[test]
+    fn a_failed_rehome_refuses_and_leaves_the_supervision() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let child = goblin(&mut daemon, &orc, "child");
+        let stray = orc_peer(&mut daemon);
+        daemon.host_mut().failing_rehome = true;
+
+        let cases = [
+            (
+                "adopt",
+                stray,
+                ActorCommand::Adopt {
+                    actor: Target::Id(stray),
+                    caps: Caps::default(),
+                },
+            ),
+            ("free", child, ActorCommand::Free(Target::Id(child))),
+        ];
+
+        for (case, actor, command) in cases {
+            let was = find(&mut daemon, &actor)
+                .expect("the actor is listed")
+                .supervision()
+                .clone();
+
+            let refused = daemon.from_actor(&orc, command);
+
+            let now = find(&mut daemon, &actor)
+                .expect("the actor is listed")
+                .supervision()
+                .clone();
+            assert_eq!(
+                (case, matches!(refused, Err(Refusal::Host(_))), now),
+                (case, true, was)
+            );
+        }
+    }
+
+    #[test]
     fn only_the_user_or_an_ancestor_closes_an_actor() {
         let cases = [
             ("the user", None, Ok(Response::Done)),
@@ -1715,6 +1817,7 @@ mod tests {
                 | Call::RemoveWorkspace(_)
                 | Call::Launch(_)
                 | Call::Stop(_)
+                | Call::Rehome(..)
                 | Call::Push(..) => None,
             });
             assert_eq!(
@@ -1766,6 +1869,7 @@ mod tests {
                 | Call::RemoveWorkspace(_)
                 | Call::Launch(_)
                 | Call::Stop(_)
+                | Call::Rehome(..)
                 | Call::Push(..) => None,
             })
             .collect();

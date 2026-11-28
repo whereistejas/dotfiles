@@ -11,7 +11,7 @@
 
 pub mod rex;
 
-use crate::actor::Pane;
+use crate::actor::{Name, Pane};
 use crate::host::{HostError, Launch};
 
 pub trait Terminals {
@@ -22,6 +22,11 @@ pub trait Terminals {
     /// Closes the terminal, ending its pi.
     fn stop(&mut self, pane: &Pane) -> Result<(), HostError>;
 
-    /// Whether the terminal still runs its program.
+    /// Whether the terminal still runs its program. A closed terminal doesn't.
     fn alive(&self, pane: &Pane) -> Result<bool, HostError>;
+
+    /// Moves the terminal of the actor called `name` beside `near`, its new parent's pane, after
+    /// an adopt, or on its own when it became a root. A pane the adapter didn't write stays where
+    /// it is.
+    fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError>;
 }

@@ -40,6 +40,10 @@ pub trait Host {
 
     fn stop(&mut self, pane: &Pane) -> Result<(), HostError>;
 
+    /// Moves the terminal of the actor called `name` beside `near`, its new parent's pane, or on
+    /// its own for an actor that became a root.
+    fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError>;
+
     /// A compact view of the session's latest turns.
     fn peek(&mut self, session: &SessionFile) -> Result<String, HostError>;
 
