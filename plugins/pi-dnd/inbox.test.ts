@@ -61,30 +61,69 @@ test("input reads as the sender wrote it, and what other actors send is tagged a
 	}
 });
 
-test("a message is accepted once pi takes it and consumed once it reaches the conversation", () => {
+test("a queued message is accepted once pi queues it and consumed once it reaches the conversation", () => {
 	const { calls, sent, inbox } = fake();
 	inbox.deliver(envelope("m1", { request: { text: "what's left?", when_busy: "steer" } }));
+	assert.deepEqual(sent, []);
+
+	const text = (calls[0] as { user: string }).user;
+	inbox.input(text, true);
 	assert.deepEqual(sent, [{ accepted: "m1" }]);
 
 	inbox.seen("something the user typed");
-	assert.deepEqual(sent, [{ accepted: "m1" }]);
+	inbox.seen(text);
+	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }]);
+});
+
+test("a message that starts a run is accepted only once it reaches the conversation, since starting can fail", () => {
+	const { calls, sent, inbox } = fake();
+	inbox.deliver(envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user"));
+	inbox.input((calls[0] as { user: string }).user, false);
+	assert.deepEqual(sent, []);
 
 	inbox.seen((calls[0] as { user: string }).user);
 	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }]);
 });
 
-test("a notice is accepted and never consumed, since it starts no turn", () => {
+test("a message pi never took stays unacked, and goes to pi again when the daemon delivers it again", () => {
+	const { calls, sent, inbox } = fake();
+	const lost = envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user");
+	inbox.deliver(lost);
+	inbox.deliver(lost);
+	assert.equal(calls.length, 2);
+	assert.deepEqual(sent, []);
+});
+
+test("a message pi took is accepted again when delivered again, not shown twice", () => {
+	const { calls, sent, inbox } = fake();
+	const twice = envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user");
+	inbox.deliver(twice);
+	inbox.input((calls[0] as { user: string }).user, true);
+	inbox.deliver(twice);
+	assert.equal(calls.length, 1);
+	assert.deepEqual(sent, [{ accepted: "m1" }, { accepted: "m1" }]);
+});
+
+test("while pi compacts, deliveries wait unacked and go to pi once it's done", () => {
+	const { calls, sent, inbox } = fake();
+	inbox.hold();
+	const waiting = envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user");
+	inbox.deliver(waiting);
+	inbox.deliver(waiting);
+	inbox.deliver(envelope("m2", { notice: "freed" }, "daemon"));
+	assert.deepEqual([calls, sent], [[], []]);
+
+	inbox.release();
+	assert.deepEqual(calls.map((call) => ("user" in call ? "user" : "notice")), ["user", "notice"]);
+	assert.deepEqual(sent, [{ accepted: "m2" }]);
+
+	inbox.release();
+	assert.equal(calls.length, 2);
+});
+
+test("a notice is accepted at once and never consumed, since it starts no turn", () => {
 	const { calls, sent, inbox } = fake();
 	inbox.deliver(envelope("m1", { notice: "freed" }, "daemon"));
 	inbox.seen((calls[0] as { notice: string }).notice);
 	assert.deepEqual(sent, [{ accepted: "m1" }]);
-});
-
-test("a message delivered again is accepted again, not shown twice", () => {
-	const { calls, sent, inbox } = fake();
-	const twice = envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user");
-	inbox.deliver(twice);
-	inbox.deliver(twice);
-	assert.equal(calls.length, 1);
-	assert.deepEqual(sent, [{ accepted: "m1" }, { accepted: "m1" }]);
 });

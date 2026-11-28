@@ -15,7 +15,8 @@ export const MESSAGE_TAG = "session-message";
 
 /**
  * Turns the messages the daemon delivers into pi messages and acknowledges them: Accepted once pi takes one, and
- * Consumed once it reaches the conversation, which is when the model sees it.
+ * Consumed once it reaches the conversation, which is when the model sees it. A message pi never takes stays unacked,
+ * so the daemon delivers it again on the next hello.
  */
 export class Inbox {
 	private readonly pi: InboxPi;
@@ -37,6 +38,21 @@ export class Inbox {
 			this.taken.add(id);
 		}
 		this.send({ accepted: id });
+	}
+
+	/** pi is compacting, and would refuse a message: deliveries wait until it's done. */
+	hold(): void {
+		throw new Error("todo");
+	}
+
+	/** pi is done compacting: the deliveries that waited go to pi. */
+	release(): void {
+		throw new Error("todo");
+	}
+
+	/** pi ran its input hooks on a message, and queued it if `queued`; otherwise the run it starts may still fail. */
+	input(text: string, queued: boolean): void {
+		throw new Error("todo");
 	}
 
 	/** A user message reached the conversation. */
