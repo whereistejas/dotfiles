@@ -73,6 +73,10 @@ impl<T: Terminals> Host for LocalHost<T> {
         self.terminals.stop(pane)
     }
 
+    fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
+        self.terminals.rehome(pane, name, near)
+    }
+
     fn peek(&mut self, session: &SessionFile) -> Result<String, HostError> {
         peek(session)
     }
@@ -97,7 +101,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::actor::tests::id;
-    use crate::actor::{Pane, SessionFile, Supervision};
+    use crate::actor::{Name, Pane, SessionFile, Supervision};
     use crate::host::session::Sessions;
     use crate::host::workspace::Workspaces;
     use crate::host::{Host, HostError, Launch};
@@ -106,11 +110,12 @@ mod tests {
 
     use super::LocalHost;
 
-    /// Records what it's asked to launch and stop.
+    /// Records what it's asked to launch, stop and rehome.
     #[derive(Default)]
     struct FakeTerminals {
         launched: Vec<Launch>,
         stopped: Vec<Pane>,
+        rehomed: Vec<(Pane, Name, Option<Pane>)>,
     }
 
     impl Terminals for FakeTerminals {
@@ -126,6 +131,17 @@ mod tests {
 
         fn alive(&self, _pane: &Pane) -> Result<bool, HostError> {
             Ok(true)
+        }
+
+        fn rehome(
+            &mut self,
+            pane: &Pane,
+            name: &Name,
+            near: Option<&Pane>,
+        ) -> Result<(), HostError> {
+            self.rehomed
+                .push((pane.clone(), name.clone(), near.cloned()));
+            Ok(())
         }
     }
 
@@ -161,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn launch_and_stop_go_to_the_terminals() {
+    fn launch_stop_and_rehome_go_to_the_terminals() {
         let mut host = host();
         let launch = Launch {
             actor: id(1),
@@ -174,9 +190,15 @@ mod tests {
         };
 
         let launched = host.launch(&launch).expect("the fake launches");
+        host.rehome(&launched, &launch.name, None)
+            .expect("the fake rehomes");
         host.stop(&launched).expect("the fake stops");
 
         assert_eq!(launched, pane());
+        assert_eq!(
+            host.terminals.rehomed,
+            [(pane(), launch.name.clone(), None)]
+        );
         assert_eq!(host.terminals.launched, [launch]);
         assert_eq!(host.terminals.stopped, [pane()]);
     }
