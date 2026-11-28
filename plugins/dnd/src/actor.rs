@@ -331,6 +331,65 @@ pub struct Workspace {
     pub source: PathBuf,
 }
 
+/// Where an actor's pi runs, as the terminal adapter that made it writes it:
+/// `<adapter>:<handle>`, like `rex:block:01a2…` or `nvim:/run/orc.pipe`. The daemon only stores it
+/// and hands it back to the adapter, which alone reads the handle.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Pane {
+    adapter: String,
+    handle: String,
+}
+
+impl Pane {
+    pub fn adapter(&self) -> &str {
+        &self.adapter
+    }
+
+    pub fn handle(&self) -> &str {
+        &self.handle
+    }
+}
+
+impl FromStr for Pane {
+    type Err = PaneError;
+
+    fn from_str(pane: &str) -> Result<Self, Self::Err> {
+        todo!()
+    }
+}
+
+impl TryFrom<String> for Pane {
+    type Error = PaneError;
+
+    fn try_from(pane: String) -> Result<Self, Self::Error> {
+        pane.parse()
+    }
+}
+
+impl From<Pane> for String {
+    fn from(pane: Pane) -> Self {
+        format!("{}:{}", pane.adapter, pane.handle)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneError {
+    NoAdapter,
+    NoHandle,
+}
+
+impl Display for PaneError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAdapter => f.write_str("needs an adapter before a colon, as in rex:block:…"),
+            Self::NoHandle => f.write_str("needs a handle after its adapter"),
+        }
+    }
+}
+
+impl Error for PaneError {}
+
 /// The headless nvim whose terminal runs the actor's pi.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NvimServer {
@@ -418,7 +477,9 @@ pub(crate) mod tests {
 
     use uuid::Uuid;
 
-    use super::{Actor, ActorId, Caps, NvimServer, Place, SessionFile, Supervision, Tools};
+    use super::{
+        Actor, ActorId, Caps, NvimServer, Pane, PaneError, Place, SessionFile, Supervision, Tools,
+    };
 
     pub(crate) fn id(n: u128) -> ActorId {
         ActorId::from(Uuid::from_u128(n))
@@ -588,6 +649,26 @@ pub(crate) mod tests {
                 (case, freed, goblin.parent().is_none()),
                 (case, frees, frees)
             );
+        }
+    }
+
+    #[test]
+    fn a_pane_names_its_adapter_and_its_handle() {
+        let cases = [
+            ("rex:block:01a2", Ok(("rex", "block:01a2"))),
+            ("nvim:/run/orc.pipe", Ok(("nvim", "/run/orc.pipe"))),
+            ("/run/orc.pipe", Err(PaneError::NoAdapter)),
+            (":block:01a2", Err(PaneError::NoAdapter)),
+            ("rex:", Err(PaneError::NoHandle)),
+        ];
+
+        for (text, expected) in cases {
+            let parsed = text.parse::<Pane>();
+            let observed = parsed
+                .as_ref()
+                .map(|pane| (pane.adapter(), pane.handle()))
+                .map_err(|error| *error);
+            assert_eq!((text, observed), (text, expected));
         }
     }
 }
