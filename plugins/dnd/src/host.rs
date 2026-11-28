@@ -1,8 +1,8 @@
 //! Everything the daemon core does outside itself, behind one trait so the core can be tested
 //! against a fake.
 //!
-//! [`Host`] adds and removes jj workspaces, prepares sessions, launches and stops the terminals
-//! that run pi, each named by a [`Pane`], pushes [`DaemonLine`]s to connected pis, and supplies the clock and message ids.
+//! [`Host`] adds and removes jj workspaces, prepares sessions, launches, stops and moves the
+//! terminals that run pi, each named by a [`Pane`], pushes [`DaemonLine`]s to connected pis, and supplies the clock and message ids.
 //! [`Launch`] is what a launch needs; [`HostError`] is how any of it fails.
 //!
 //! ```text

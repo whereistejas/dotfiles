@@ -24,6 +24,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use serde_json::json;
 
 use crate::actor::{Name, Pane};
 use crate::host::{HostError, Launch};
@@ -45,25 +46,70 @@ impl RexTerminals {
 
 impl Terminals for RexTerminals {
     fn launch(&mut self, launch: &Launch) -> Result<Pane, HostError> {
-        todo!()
+        if let Some(near) = launch.near.as_ref().and_then(|near| block(near).ok()) {
+            return launched(&self.rex(run_args(launch, near))?);
+        }
+
+        let session = self.new_session(&launch.name)?;
+        let made = self
+            .rex(run_args(launch, &session))
+            .map_err(HostError::from)
+            .and_then(|stdout| launched(&stdout));
+        if made.is_err() {
+            self.end_if_empty(&session)?;
+        }
+        made
     }
 
     fn stop(&mut self, pane: &Pane) -> Result<(), HostError> {
-        todo!()
+        let block = block(pane)?;
+        let stdout = match self.rex(["block", "inspect", "-s", block, block, "--json"]) {
+            Ok(stdout) => stdout,
+            Err(Failure::Said(said)) if gone(&said) => return Ok(()),
+            Err(failure) => return Err(failure.into()),
+        };
+        let placed = inspected(&stdout)?;
+
+        self.rex(["block", "close", "-s", block, block])?;
+        self.end_if_empty(&placed.session)
     }
 
     fn alive(&self, pane: &Pane) -> Result<bool, HostError> {
-        todo!()
+        let block = block(pane)?;
+        match self.rex(["block", "call", "-s", block, "-b", block, "process"]) {
+            Ok(stdout) => running(&stdout),
+            Err(Failure::Said(said)) if gone(&said) => Ok(false),
+            Err(failure) => Err(failure.into()),
+        }
     }
 
     fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
-        todo!()
+        // Where a window sits is cosmetic, so a pane outside Rex just stays where it is.
+        let Ok(moving) = block(pane) else {
+            return Ok(());
+        };
+        let from = self.placed(moving)?;
+        let to = match near.and_then(|near| block(near).ok()) {
+            Some(near) => self.placed(near)?.session,
+            None => self.new_session(name)?,
+        };
+        if to == from.session {
+            return Ok(());
+        }
+
+        let moved = self.rex(transfer_args(&from, &to));
+        self.end_if_empty(&from.session)?;
+        self.end_if_empty(&to)?;
+        moved.map(drop).map_err(HostError::from)
     }
 }
 
 impl RexTerminals {
     /// Runs `rex` and returns what it printed.
-    fn rex<S: Into<OsString>>(&self, args: impl IntoIterator<Item = S>) -> Result<Vec<u8>, Failure> {
+    fn rex<S: Into<OsString>>(
+        &self,
+        args: impl IntoIterator<Item = S>,
+    ) -> Result<Vec<u8>, Failure> {
         let output = Command::new(&self.rex)
             .args(args.into_iter().map(Into::into))
             .output()
@@ -74,6 +120,22 @@ impl RexTerminals {
             return Err(Failure::Said(said.trim().to_owned()));
         }
         Ok(output.stdout)
+    }
+
+    fn placed(&self, block: &str) -> Result<Placed, HostError> {
+        inspected(&self.rex(["block", "inspect", "-s", block, block, "--json"])?)
+    }
+
+    fn new_session(&self, name: &Name) -> Result<String, HostError> {
+        created(&self.rex(create_args(name))?)
+    }
+
+    /// Ends the session if it has no windows left, since Rex keeps it.
+    fn end_if_empty(&self, session: &str) -> Result<(), HostError> {
+        if windowless(&self.rex(["session", "inspect", session, "--json"])?)? {
+            self.rex(["kill", session])?;
+        }
+        Ok(())
     }
 }
 
@@ -104,17 +166,44 @@ struct Placed {
 /// The arguments to `rex` that launch pi in a new window of `session`, which a block's full id
 /// names too.
 fn run_args(launch: &Launch, session: &str) -> Vec<OsString> {
-    todo!()
+    let mut args: Vec<OsString> = ["run", "--json", "--shell=none", "--focus=false", "--label"]
+        .map(OsString::from)
+        .into();
+    args.push(OsString::from(launch.name.to_string()));
+    args.extend([OsString::from("-c"), launch.cwd.clone().into_os_string()]);
+    args.extend(["-s", session].map(OsString::from));
+
+    args.extend(["--", "pi", "--session"].map(OsString::from));
+    args.push(PathBuf::from(launch.session.clone()).into_os_string());
+
+    if let Some(model) = &launch.model {
+        args.extend([OsString::from("--model"), OsString::from(model.to_string())]);
+    }
+
+    args
 }
 
 /// The arguments to `rex` that make an empty session labelled with an actor's name.
 fn create_args(name: &Name) -> Vec<OsString> {
-    todo!()
+    let label = json!({ "label": name.to_string() }).to_string();
+    ["api", "call", "session.create", &label]
+        .map(OsString::from)
+        .into()
 }
 
 /// The arguments to `rex` that move a window to another session.
 fn transfer_args(from: &Placed, to: &str) -> Vec<OsString> {
-    todo!()
+    let transfer = json!({ "window_id": from.window, "to_session_id": to }).to_string();
+    [
+        "api",
+        "call",
+        "-s",
+        &from.session,
+        "session.transfer_window",
+        &transfer,
+    ]
+    .map(OsString::from)
+    .into()
 }
 
 #[derive(Deserialize)]
@@ -137,19 +226,51 @@ fn launched(stdout: &[u8]) -> Result<Pane, HostError> {
         .map_err(|error| HostError(format!("rex made an unusable block {block:?}: {error}")))
 }
 
+#[derive(Deserialize)]
+struct Created {
+    session_id: String,
+}
+
 /// The session `session.create` reports it made.
 fn created(stdout: &[u8]) -> Result<String, HostError> {
-    todo!()
+    let created: Created = serde_json::from_slice(stdout)
+        .map_err(|error| HostError(format!("rex made no session: {error}")))?;
+    Ok(created.session_id)
+}
+
+#[derive(Deserialize)]
+struct Inspected {
+    session_id: String,
+    block: InspectedBlock,
+}
+
+/// A detached block has no `window_id`.
+#[derive(Deserialize)]
+struct InspectedBlock {
+    window_id: String,
 }
 
 /// Where `rex block inspect --json` reports the block sits.
 fn inspected(stdout: &[u8]) -> Result<Placed, HostError> {
-    todo!()
+    let inspected: Inspected = serde_json::from_slice(stdout)
+        .map_err(|error| HostError(format!("rex placed the block in no window: {error}")))?;
+    Ok(Placed {
+        session: inspected.session_id,
+        window: inspected.block.window_id,
+    })
+}
+
+/// What `rex session inspect --json` reports; Rex writes `null` for no windows.
+#[derive(Deserialize)]
+struct View {
+    windows: Option<Vec<IgnoredAny>>,
 }
 
 /// Whether `rex session inspect --json` reports a session without windows.
 fn windowless(stdout: &[u8]) -> Result<bool, HostError> {
-    todo!()
+    let view: View = serde_json::from_slice(stdout)
+        .map_err(|error| HostError(format!("rex reported no session: {error}")))?;
+    Ok(view.windows.is_none_or(|windows| windows.is_empty()))
 }
 
 /// What `rex block call process` reports; only whether these are set matters.
@@ -168,7 +289,7 @@ fn running(stdout: &[u8]) -> Result<bool, HostError> {
 
 /// Whether `rex` refused because the block it acts on no longer exists.
 fn gone(said: &str) -> bool {
-    todo!()
+    said.starts_with("Error: block target ") && said.contains(" not found")
 }
 
 /// The block a pane names, if this adapter wrote it.

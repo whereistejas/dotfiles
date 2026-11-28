@@ -259,6 +259,12 @@ impl<H: Host> Daemon<H> {
             return Err(Refusal::Cycle);
         }
         self.may_grant(by, &caps)?;
+        rehome(
+            &mut self.host,
+            &self.state.actors,
+            &id,
+            Some(self.state.actors[by].pane()),
+        )?;
 
         let before = self.told_in_subtree(&id);
         self.actor_mut(&id).adopt(*by, caps);
@@ -270,6 +276,8 @@ impl<H: Host> Daemon<H> {
 
     fn free(&mut self, by: &ActorId, target: &Target) -> Result<Response, Refusal> {
         let id = self.resolve(target)?;
+        self.state.actors[&id].may_free(by)?;
+        rehome(&mut self.host, &self.state.actors, &id, None)?;
 
         let before = self.told_in_subtree(&id);
         self.actor_mut(&id).free(by)?;
@@ -578,6 +586,27 @@ impl<H: Host> Daemon<H> {
     }
 }
 
+/// Moves the window of `id` beside `near`, its new parent's pane, or on its own for a new root,
+/// then each of its goblins beside its parent. A dead actor has no window, and its goblins stay
+/// where they are.
+fn rehome<H: Host>(
+    host: &mut H,
+    actors: &BTreeMap<ActorId, Actor>,
+    id: &ActorId,
+    near: Option<&Pane>,
+) -> Result<(), HostError> {
+    let actor = &actors[id];
+    if matches!(actor.status(), Status::Dead(_)) {
+        return Ok(());
+    }
+    host.rehome(actor.pane(), actor.name(), near)?;
+
+    actors
+        .values()
+        .filter(|goblin| goblin.parent() == Some(id))
+        .try_for_each(|goblin| rehome(host, actors, goblin.id(), Some(actor.pane())))
+}
+
 struct FreeName {
     name: Name,
     /// Set when the name differs from the one asked for.
@@ -785,8 +814,7 @@ mod tests {
                 return Err(HostError("the window didn't move".to_owned()));
             }
 
-            self.calls
-                .push(Call::Rehome(pane.clone(), near.cloned()));
+            self.calls.push(Call::Rehome(pane.clone(), near.cloned()));
             Ok(())
         }
 

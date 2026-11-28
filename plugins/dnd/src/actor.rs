@@ -241,11 +241,16 @@ impl Actor {
 }
 
 impl Actor {
-    pub fn free(&mut self, by: &ActorId) -> Result<(), CannotFree> {
+    /// Only the actor itself or its parent frees it.
+    pub fn may_free(&self, by: &ActorId) -> Result<(), CannotFree> {
         if *by != self.id && self.parent() != Some(by) {
             return Err(CannotFree);
         }
+        Ok(())
+    }
 
+    pub fn free(&mut self, by: &ActorId) -> Result<(), CannotFree> {
+        self.may_free(by)?;
         self.supervision = Supervision::Free;
         Ok(())
     }
