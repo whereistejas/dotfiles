@@ -72,8 +72,9 @@ impl<H: Host> Daemon<H> {
 
     /// A daemon that picks up a state saved before it stopped. Every live actor waits for its pi
     /// to say hello again; a message its pi hadn't taken goes out again on that hello.
-    pub fn restart(host: H, state: State) -> Self {
-        todo!()
+    pub fn restart(host: H, mut state: State) -> Self {
+        state.actors.values_mut().for_each(Actor::await_hello);
+        Self { host, state }
     }
 
     pub fn state(&self) -> &State {

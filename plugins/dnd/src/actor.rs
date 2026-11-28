@@ -34,6 +34,12 @@ impl From<Uuid> for ActorId {
     }
 }
 
+impl Display for ActorId {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 impl FromStr for ActorId {
     type Err = uuid::Error;
 
@@ -265,7 +271,10 @@ impl Actor {
     /// The daemon restarted: a live actor waits for its pi to say hello again. A dead one stays
     /// dead.
     pub fn await_hello(&mut self) {
-        todo!()
+        match self.status {
+            Status::Idle | Status::Running => self.status = Status::Starting,
+            Status::Starting | Status::Dead(_) => {}
+        }
     }
 
     /// A resume launched it again, in a new nvim server.

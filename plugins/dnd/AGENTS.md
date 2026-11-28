@@ -4,8 +4,8 @@ The orchestrator for pi actors: each actor is a pi session, the nvim server its 
 and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
 between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and
 servery.nvim are its clients, and talk to it over its socket. Today the crate holds the types and
-the daemon core (`Daemon`), tested against a fake `Host`; the real `Host`, the socket loop and the
-binary are still to come.
+the daemon core (`Daemon`), tested against a fake `Host`, and the `Store` port with its SQLite
+adapter; the real `Host`, the socket loop and the binary are still to come.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`, and the Rust rules in
 the global `AGENTS.md`. This file adds what is specific to dnd.
@@ -20,6 +20,9 @@ its end.
   implementation.
 - `Daemon` reaches the world only through `Host`. Its tests use `FakeHost` in `daemon.rs`,
   which records the calls, and assert on those.
+- `Host` and `Store` are ports with adapters, so a new backend (a terminal emulator, a database)
+  is a new adapter, not a change to `Daemon`. Every `Store` adapter runs the contract tests in
+  `store.rs`: add it to `adapters()` there.
 
 - A test states one invariant, and its name says it as a sentence:
   `only_a_request_gets_a_reply`, `only_a_supervised_actor_reports`.
@@ -33,7 +36,8 @@ its end.
 - Parse, don't validate. Strings and paths from outside (the socket, pi, servery) become types
   through `FromStr` or `TryFrom`, once, at the boundary: `Name`, `SessionFile`, `Model`.
 - A type with rules keeps its fields private, and its constructors are the rules: an `Envelope`
-  can only be made by `Envelope::address`, `reply_to`, `report`, `down` or `notice`. A plain
+  can only be made by `Envelope::address`, `reply_to`, `report`, `down` or `notice` (and, inside
+the crate, rebuilt by a store through `Envelope::stored`). A plain
   record with no rules has public fields and no methods: `Caps`, `Workspace`.
 - A struct whose fields constrain each other is an enum. When one field decides which others mean
   anything, or can be computed from them, give each variant only its own fields and derive the
