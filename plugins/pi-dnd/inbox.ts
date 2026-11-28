@@ -23,8 +23,10 @@ export class Inbox {
 	private readonly send: (line: PiLine) => void;
 	/** Every message pi took, since the daemon delivers one again until it hears it was accepted. */
 	private readonly taken = new Set<MessageId>();
-	/** Messages waiting to reach the conversation, oldest first. */
+	/** Messages handed to pi that haven't reached the conversation, oldest first. */
 	private readonly unseen: { id: MessageId; text: string }[] = [];
+	/** Deliveries waiting for a compaction to end, or undefined while pi takes messages. */
+	private held: Envelope[] | undefined;
 
 	constructor(pi: InboxPi, send: (line: PiLine) => void) {
 		this.pi = pi;
@@ -33,26 +35,28 @@ export class Inbox {
 
 	deliver(envelope: Envelope): void {
 		const { id } = envelope;
-		if (!this.taken.has(id)) {
-			this.take(envelope);
-			this.taken.add(id);
-		}
-		this.send({ accepted: id });
+		if (this.taken.has(id)) this.send({ accepted: id });
+		else if (this.held) {
+			if (!this.held.some((waiting) => waiting.id === id)) this.held.push(envelope);
+		} else this.handOver(envelope);
 	}
 
 	/** pi is compacting, and would refuse a message: deliveries wait until it's done. */
 	hold(): void {
-		throw new Error("todo");
+		this.held ??= [];
 	}
 
 	/** pi is done compacting: the deliveries that waited go to pi. */
 	release(): void {
-		throw new Error("todo");
+		const waiting = this.held ?? [];
+		this.held = undefined;
+		for (const envelope of waiting) this.handOver(envelope);
 	}
 
 	/** pi ran its input hooks on a message, and queued it if `queued`; otherwise the run it starts may still fail. */
 	input(text: string, queued: boolean): void {
-		throw new Error("todo");
+		const message = this.unseen.find((waiting) => waiting.text === text && !this.taken.has(waiting.id));
+		if (message && queued) this.accept(message.id);
 	}
 
 	/** A user message reached the conversation. */
@@ -60,18 +64,29 @@ export class Inbox {
 		const index = this.unseen.findIndex((message) => message.text === text);
 		if (index < 0) return;
 		const [{ id }] = this.unseen.splice(index, 1);
+		if (!this.taken.has(id)) this.accept(id);
 		this.send({ consumed: id });
 	}
 
-	private take({ id, from, body }: Envelope) {
+	private accept(id: MessageId) {
+		this.taken.add(id);
+		this.send({ accepted: id });
+	}
+
+	private handOver({ id, from, body }: Envelope) {
 		const text = render(from, body);
 		if ("notice" in body) {
 			this.pi.sendMessage({ customType: NOTICE_TYPE, content: text, display: true, details: { id } }, { triggerTurn: false });
+			this.accept(id);
 			return;
 		}
 
-		const whenBusy = "input" in body ? body.input.when_busy : "request" in body ? body.request.when_busy : "steer";
+		// A message handed over before and never taken was lost on the way: this hand-over replaces it.
+		const earlier = this.unseen.findIndex((message) => message.id === id);
+		if (earlier >= 0) this.unseen.splice(earlier, 1);
 		this.unseen.push({ id, text });
+
+		const whenBusy = "input" in body ? body.input.when_busy : "request" in body ? body.request.when_busy : "steer";
 		this.pi.sendUserMessage(text, { deliverAs: whenBusy === "queue" ? "followUp" : "steer" });
 	}
 }

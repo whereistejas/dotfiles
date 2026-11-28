@@ -59,6 +59,14 @@ export default function (pi: ExtensionAPI) {
 		else if (line.renamed !== pi.getSessionName()) pi.setSessionName(line.renamed);
 	}
 
+	pi.on("session_before_compact", () => inbox?.hold());
+	pi.on("session_compact", () => inbox?.release());
+	pi.on("session_compact_failed", () => inbox?.release());
+
+	pi.on("input", (event) => {
+		if (event.source === "extension") inbox?.input(event.text, event.streamingBehavior !== undefined);
+	});
+
 	pi.on("message_start", (event) => {
 		if (event.message.role === "user") inbox?.seen(textOf(event.message.content));
 	});

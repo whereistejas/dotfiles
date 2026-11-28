@@ -56,15 +56,21 @@ Input and requests go in with `sendUserMessage`, steered or queued as a follow-u
 `when_busy`; replies, reports and downs are steered. A notice is a displayed custom
 message that waits for the next turn.
 
-pi acknowledges each delivery:
+pi acknowledges each delivery, and only once pi has it:
 
-1. `accepted(id)` as soon as it hands the message to pi. The daemon delivers a message
-   again on every connect until it hears this, so the extension remembers the ids it took
-   and only acknowledges a repeat.
+1. `accepted(id)` once pi takes the message. `sendUserMessage` reports no failure to an
+   extension, so the extension watches for it: a message queued behind a running turn is
+   taken when it passes pi's `input` hooks, and one that starts a run when it reaches the
+   conversation, since starting can still fail. A notice is taken as soon as it's sent.
 2. `consumed(id)` when the message reaches the conversation (its `message_start`), which
    is when the model sees it. A notice starts no turn and is never consumed.
 3. `settled(outcome)` on every `agent_settled`, whatever started the run. The daemon
    reports it to the parent and answers with it the requests the run consumed.
+
+pi refuses a message while it compacts, so deliveries wait from `session_before_compact`
+until `session_compact` or `session_compact_failed`, and then go to pi in order. A message
+pi never took stays unacked: the daemon delivers it again on the next hello, and the
+extension hands it to pi again. One pi already took is only accepted again.
 
 The outcome is `answered` with the run's newest answer and the session file as its
 transcript, or `cancelled` with whatever the run answered before an abort. An answer from
