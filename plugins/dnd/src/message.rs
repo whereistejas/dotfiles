@@ -37,7 +37,7 @@ impl MessageId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sender {
     User,
@@ -171,8 +171,30 @@ impl Envelope {
         }
     }
 
+    /// An envelope as a [`Store`](crate::store::Store) saved it, after one of the constructors
+    /// above made it.
+    pub(crate) fn stored(
+        id: MessageId,
+        from: Sender,
+        to: ActorId,
+        body: Body,
+        at: SystemTime,
+    ) -> Self {
+        Self {
+            id,
+            from,
+            to,
+            body,
+            at,
+        }
+    }
+
     pub fn id(&self) -> &MessageId {
         &self.id
+    }
+
+    pub fn at(&self) -> SystemTime {
+        self.at
     }
 
     pub fn from(&self) -> &Sender {
@@ -188,7 +210,7 @@ impl Envelope {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Body {
     /// From the recipient's parent or the user. Its next report covers it.
@@ -230,7 +252,7 @@ pub enum Outcome {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Notice {
     Freed,
@@ -244,7 +266,8 @@ pub struct Tracked {
 }
 
 /// A request also counts as answered once a reply names it in `re`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Delivery {
     Queued,
     /// pi took it into the conversation.

@@ -262,6 +262,12 @@ impl Actor {
         self.status = Status::Dead(exit);
     }
 
+    /// The daemon restarted: a live actor waits for its pi to say hello again. A dead one stays
+    /// dead.
+    pub fn await_hello(&mut self) {
+        todo!()
+    }
+
     /// A resume launched it again, in a new nvim server.
     pub fn restart(&mut self, nvim: NvimServer) {
         self.nvim = nvim;
@@ -290,7 +296,7 @@ impl Display for CannotFree {
 impl Error for CannotFree {}
 
 /// The folder an actor works in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Place {
     /// A folder the actor doesn't own: its Orc's for a read-only goblin, or wherever the user
@@ -309,7 +315,7 @@ impl Place {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
     pub dir: PathBuf,
     /// The workspace it was added from, where its commits get integrated.
@@ -380,7 +386,7 @@ pub enum Tools {
     Only(BTreeSet<String>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     /// nvim and pi are starting, and pi hasn't connected yet.
@@ -390,7 +396,7 @@ pub enum Status {
     Dead(Exit),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exit {
     pub code: Option<i32>,
     /// The terminal's last lines.

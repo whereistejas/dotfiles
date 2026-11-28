@@ -31,17 +31,53 @@ use crate::wire::{DaemonLine, Hello, Response};
 
 pub struct Daemon<H> {
     host: H,
+    state: State,
+}
+
+/// The actors and the messages the daemon tracks: everything a [`Store`](crate::store::Store)
+/// keeps across restarts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct State {
     actors: BTreeMap<ActorId, Actor>,
     messages: Vec<Tracked>,
+}
+
+impl State {
+    pub fn new(actors: impl IntoIterator<Item = Actor>, messages: Vec<Tracked>) -> Self {
+        let actors = actors
+            .into_iter()
+            .map(|actor| (*actor.id(), actor))
+            .collect();
+        Self { actors, messages }
+    }
+
+    /// In the order they were made.
+    pub fn actors(&self) -> impl Iterator<Item = &Actor> {
+        self.actors.values()
+    }
+
+    /// In the order they were sent.
+    pub fn messages(&self) -> &[Tracked] {
+        &self.messages
+    }
 }
 
 impl<H: Host> Daemon<H> {
     pub fn new(host: H) -> Self {
         Self {
             host,
-            actors: BTreeMap::new(),
-            messages: Vec::new(),
+            state: State::default(),
         }
+    }
+
+    /// A daemon that picks up a state saved before it stopped. Every live actor waits for its pi
+    /// to say hello again; a message its pi hadn't taken goes out again on that hello.
+    pub fn restart(host: H, state: State) -> Self {
+        todo!()
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
     }
 
     pub fn host(&self) -> &H {
@@ -60,7 +96,9 @@ impl<H: Host> Daemon<H> {
             UserCommand::Resume(target) => self.resume(&target),
             UserCommand::Send { to, message } => self.send(&to, message, Author::User),
             UserCommand::Peek(target) => self.peek(&target),
-            UserCommand::List => Ok(Response::Actors(self.actors.values().cloned().collect())),
+            UserCommand::List => Ok(Response::Actors(
+                self.state.actors.values().cloned().collect(),
+            )),
             UserCommand::Close(target) => {
                 let id = self.resolve(&target)?;
                 self.close(&id)
@@ -69,7 +107,7 @@ impl<H: Host> Daemon<H> {
     }
 
     pub fn from_actor(&mut self, by: &ActorId, command: ActorCommand) -> Result<Response, Refusal> {
-        if !self.actors.contains_key(by) {
+        if !self.state.actors.contains_key(by) {
             return Err(Refusal::NoSuchActor(Target::Id(*by)));
         }
 
@@ -87,7 +125,9 @@ impl<H: Host> Daemon<H> {
             ActorCommand::Resume(target) => self.resume(&target),
             ActorCommand::Send { to, message } => self.send(&to, message, Author::Actor(*by)),
             ActorCommand::Peek(target) => self.peek(&target),
-            ActorCommand::List => Ok(Response::Actors(self.actors.values().cloned().collect())),
+            ActorCommand::List => Ok(Response::Actors(
+                self.state.actors.values().cloned().collect(),
+            )),
             ActorCommand::Close(target) => {
                 let id = self.resolve(&target)?;
                 if !self.ancestors(&id).contains(by) {
@@ -113,7 +153,12 @@ impl<H: Host> Daemon<H> {
             model,
             task,
         } = spawn;
-        if self.actors.values().any(|actor| *actor.name() == name) {
+        if self
+            .state
+            .actors
+            .values()
+            .any(|actor| *actor.name() == name)
+        {
             return Err(Refusal::NameTaken(name));
         }
 
@@ -143,7 +188,7 @@ impl<H: Host> Daemon<H> {
 
         let actor = Actor::new(launch.actor, name, launch.session, place, nvim, supervision);
         let task = Envelope::address(task, from, &actor, self.host.now());
-        self.actors.insert(launch.actor, actor);
+        self.state.actors.insert(launch.actor, actor);
         self.deliver(task);
 
         Ok(Response::Spawned(launch.actor))
@@ -164,7 +209,7 @@ impl<H: Host> Daemon<H> {
 
     fn resume(&mut self, target: &Target) -> Result<Response, Refusal> {
         let id = self.resolve(target)?;
-        let actor = &self.actors[&id];
+        let actor = &self.state.actors[&id];
         if !matches!(actor.status(), Status::Dead(_)) {
             return Err(Refusal::Alive(id));
         }
@@ -184,7 +229,7 @@ impl<H: Host> Daemon<H> {
 
     fn send(&mut self, to: &Target, message: Outgoing, from: Author) -> Result<Response, Refusal> {
         let id = self.resolve(to)?;
-        let actor = &self.actors[&id];
+        let actor = &self.state.actors[&id];
         if matches!(actor.status(), Status::Dead(_)) {
             return Err(Refusal::Dead(id));
         }
@@ -197,13 +242,13 @@ impl<H: Host> Daemon<H> {
 
     fn peek(&mut self, target: &Target) -> Result<Response, Refusal> {
         let id = self.resolve(target)?;
-        let progress = self.host.peek(self.actors[&id].session())?;
+        let progress = self.host.peek(self.state.actors[&id].session())?;
         Ok(Response::Progress(progress))
     }
 
     fn adopt(&mut self, by: &ActorId, target: &Target, caps: Caps) -> Result<Response, Refusal> {
         let id = self.resolve(target)?;
-        if matches!(self.actors[&id].status(), Status::Dead(_)) {
+        if matches!(self.state.actors[&id].status(), Status::Dead(_)) {
             return Err(Refusal::Dead(id));
         }
         if id == *by || self.ancestors(by).contains(&id) {
@@ -236,14 +281,16 @@ impl<H: Host> Daemon<H> {
         doomed.push(*id);
 
         for id in doomed {
-            let actor = &self.actors[&id];
+            let actor = &self.state.actors[&id];
             self.host.stop(actor.nvim())?;
             match actor.place() {
                 Place::Borrowed(_) => {}
                 Place::Owned(workspace) => self.host.remove_workspace(workspace)?,
             }
-            self.actors.remove(&id);
-            self.messages.retain(|tracked| *tracked.envelope.to() != id);
+            self.state.actors.remove(&id);
+            self.state
+                .messages
+                .retain(|tracked| *tracked.envelope.to() != id);
         }
 
         Ok(Response::Done)
@@ -261,7 +308,7 @@ impl<H: Host> Daemon<H> {
             nvim,
         } = hello;
 
-        if !self.actors.contains_key(&id) {
+        if !self.state.actors.contains_key(&id) {
             let free = self.free_name(name);
             if let Some(renamed) = &free.renamed {
                 self.host.push(&id, DaemonLine::Renamed(renamed.clone()));
@@ -274,17 +321,17 @@ impl<H: Host> Daemon<H> {
                 nvim,
                 Supervision::Free,
             );
-            self.actors.insert(id, actor);
+            self.state.actors.insert(id, actor);
         }
         self.actor_mut(&id).connect();
 
         let supervision = self.told(&id);
         self.host.push(&id, DaemonLine::Supervision(supervision));
 
-        let waiting = self
-            .messages
-            .iter()
-            .filter(|tracked| *tracked.envelope.to() == id && tracked.delivery == Delivery::Queued);
+        let waiting =
+            self.state.messages.iter().filter(|tracked| {
+                *tracked.envelope.to() == id && tracked.delivery == Delivery::Queued
+            });
         for tracked in waiting {
             self.host
                 .push(&id, DaemonLine::Deliver(tracked.envelope.clone()));
@@ -293,7 +340,7 @@ impl<H: Host> Daemon<H> {
 
     pub fn accepted(&mut self, actor: &ActorId, message: &MessageId) {
         self.mark(actor, message, Delivery::Delivered);
-        if let Some(actor) = self.actors.get_mut(actor) {
+        if let Some(actor) = self.state.actors.get_mut(actor) {
             actor.run();
         }
     }
@@ -304,22 +351,24 @@ impl<H: Host> Daemon<H> {
 
     /// A run ended: report to the parent and answer the requests the run consumed.
     pub fn settled(&mut self, actor: &ActorId, outcome: Outcome) {
-        let Some(settled) = self.actors.get_mut(actor) else {
+        let Some(settled) = self.state.actors.get_mut(actor) else {
             return;
         };
         settled.settle();
 
         let owed: Vec<MessageId> = self
+            .state
             .messages
             .iter()
             .filter(|tracked| *tracked.envelope.to() == *actor && tracked.delivery == Delivery::Consumed)
             .filter(|tracked| matches!(tracked.envelope.body(), Body::Request { .. }))
             .map(|tracked| tracked.envelope.id().clone())
-            .filter(|request| !self.messages.iter().any(|tracked| matches!(tracked.envelope.body(), Body::Reply { re, .. } if re == request)))
+            .filter(|request| !self.state.messages.iter().any(|tracked| matches!(tracked.envelope.body(), Body::Reply { re, .. } if re == request)))
             .collect();
         for request in owed {
             let id = self.host.message_id();
             let request = self
+                .state
                 .messages
                 .iter()
                 .find(|tracked| *tracked.envelope.id() == request)
@@ -333,20 +382,22 @@ impl<H: Host> Daemon<H> {
         }
 
         let id = self.host.message_id();
-        if let Some(report) = Envelope::report(id, &self.actors[actor], outcome, self.host.now()) {
+        if let Some(report) =
+            Envelope::report(id, &self.state.actors[actor], outcome, self.host.now())
+        {
             self.deliver(report);
         }
     }
 
     /// The actor's pi or nvim died.
     pub fn exited(&mut self, actor: &ActorId, exit: Exit) {
-        let Some(dead) = self.actors.get_mut(actor) else {
+        let Some(dead) = self.state.actors.get_mut(actor) else {
             return;
         };
         dead.die(exit.clone());
 
         let id = self.host.message_id();
-        if let Some(down) = Envelope::down(id, &self.actors[actor], exit, self.host.now()) {
+        if let Some(down) = Envelope::down(id, &self.state.actors[actor], exit, self.host.now()) {
             self.deliver(down);
         }
     }
@@ -355,8 +406,12 @@ impl<H: Host> Daemon<H> {
 impl<H: Host> Daemon<H> {
     fn resolve(&self, target: &Target) -> Result<ActorId, Refusal> {
         let found = match target {
-            Target::Id(id) => self.actors.get(id),
-            Target::Name(name) => self.actors.values().find(|actor| actor.name() == name),
+            Target::Id(id) => self.state.actors.get(id),
+            Target::Name(name) => self
+                .state
+                .actors
+                .values()
+                .find(|actor| actor.name() == name),
         };
         found
             .map(|actor| *actor.id())
@@ -365,7 +420,7 @@ impl<H: Host> Daemon<H> {
 
     /// `name` if no actor has it, else the first of `name-2`, `name-3`, … that none has.
     fn free_name(&self, name: Name) -> FreeName {
-        let taken = |name: &Name| self.actors.values().any(|actor| actor.name() == name);
+        let taken = |name: &Name| self.state.actors.values().any(|actor| actor.name() == name);
         if !taken(&name) {
             return FreeName {
                 name,
@@ -384,7 +439,8 @@ impl<H: Host> Daemon<H> {
     }
 
     fn actor_mut(&mut self, id: &ActorId) -> &mut Actor {
-        self.actors
+        self.state
+            .actors
             .get_mut(id)
             .expect("resolved ids are registered actors")
     }
@@ -392,17 +448,18 @@ impl<H: Host> Daemon<H> {
     /// Parent first, root last.
     fn ancestors(&self, id: &ActorId) -> Vec<ActorId> {
         let mut ancestors = Vec::new();
-        let mut current = self.actors.get(id).and_then(Actor::parent);
+        let mut current = self.state.actors.get(id).and_then(Actor::parent);
         while let Some(parent) = current {
             ancestors.push(*parent);
-            current = self.actors.get(parent).and_then(Actor::parent);
+            current = self.state.actors.get(parent).and_then(Actor::parent);
         }
         ancestors
     }
 
     /// Deepest first, so every goblin comes before its parent.
     fn descendants(&self, id: &ActorId) -> Vec<ActorId> {
-        self.actors
+        self.state
+            .actors
             .values()
             .filter(|actor| actor.parent() == Some(id))
             .flat_map(|child| {
@@ -415,7 +472,7 @@ impl<H: Host> Daemon<H> {
 
     /// `None` for a root, which has every cap.
     fn effective_caps(&self, id: &ActorId) -> Option<Caps> {
-        let actor = self.actors.get(id)?;
+        let actor = self.state.actors.get(id)?;
         match actor.supervision() {
             Supervision::Free => None,
             Supervision::Supervised { parent, caps } => Some(match self.effective_caps(parent) {
@@ -427,7 +484,7 @@ impl<H: Host> Daemon<H> {
 
     /// The supervision the actor's pi enforces: its parent, under its effective caps.
     fn told(&self, id: &ActorId) -> Supervision {
-        match (self.actors[id].parent(), self.effective_caps(id)) {
+        match (self.state.actors[id].parent(), self.effective_caps(id)) {
             (Some(parent), Some(caps)) => Supervision::Supervised {
                 parent: *parent,
                 caps,
@@ -446,7 +503,7 @@ impl<H: Host> Daemon<H> {
     fn retell(&mut self, before: Vec<(ActorId, Supervision)>) {
         for (id, was) in before {
             let now = self.told(&id);
-            if now != was && self.actors[&id].is_connected() {
+            if now != was && self.state.actors[&id].is_connected() {
                 self.host.push(&id, DaemonLine::Supervision(now));
             }
         }
@@ -464,7 +521,7 @@ impl<H: Host> Daemon<H> {
     fn notify(&mut self, id: &ActorId, notice: Notice) {
         let envelope = Envelope::notice(
             self.host.message_id(),
-            &self.actors[id],
+            &self.state.actors[id],
             notice,
             self.host.now(),
         );
@@ -475,6 +532,7 @@ impl<H: Host> Daemon<H> {
     /// tracked is not delivered again.
     fn deliver(&mut self, envelope: Envelope) {
         if self
+            .state
             .messages
             .iter()
             .any(|tracked| tracked.envelope.id() == envelope.id())
@@ -483,10 +541,10 @@ impl<H: Host> Daemon<H> {
         }
 
         let to = *envelope.to();
-        if self.actors.get(&to).is_some_and(Actor::is_connected) {
+        if self.state.actors.get(&to).is_some_and(Actor::is_connected) {
             self.host.push(&to, DaemonLine::Deliver(envelope.clone()));
         }
-        self.messages.push(Tracked {
+        self.state.messages.push(Tracked {
             envelope,
             delivery: Delivery::Queued,
         });
@@ -494,6 +552,7 @@ impl<H: Host> Daemon<H> {
 
     fn mark(&mut self, actor: &ActorId, message: &MessageId, delivery: Delivery) {
         let tracked = self
+            .state
             .messages
             .iter_mut()
             .find(|tracked| tracked.envelope.to() == actor && tracked.envelope.id() == message);
@@ -1648,5 +1707,60 @@ mod tests {
                 (called, &name(called), told)
             );
         }
+    }
+
+    #[test]
+    fn a_restarted_daemon_waits_for_each_pi_and_sends_only_what_it_had_not_taken() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        daemon.accepted(&goblin, &MessageId::new("task-goblin"));
+        daemon
+            .from_actor(
+                &orc,
+                ActorCommand::Send {
+                    to: Target::Id(goblin),
+                    message: outgoing("unread", "and then?"),
+                },
+            )
+            .expect("the send succeeds");
+        daemon.exited(&orc, exit());
+        daemon.settled(&goblin, answered("done"));
+
+        let host = std::mem::take(daemon.host_mut());
+        let mut daemon = Daemon::restart(host, daemon.state().clone());
+
+        let statuses = [
+            ("the live goblin", goblin, Status::Starting),
+            ("the dead orc", orc, Status::Dead(exit())),
+        ];
+        for (case, id, expected) in statuses {
+            assert_eq!(
+                (case, find(&mut daemon, &id).expect("listed").status()),
+                (case, &expected)
+            );
+        }
+
+        let before = daemon.host().calls.len();
+        connect(&mut daemon, &goblin);
+        let pushed: Vec<&DaemonLine> = daemon.host().calls[before..]
+            .iter()
+            .filter_map(|call| match call {
+                Call::Push(to, line) if *to == goblin => Some(line),
+                Call::AddWorkspace(_)
+                | Call::RemoveWorkspace(_)
+                | Call::Launch(_)
+                | Call::Stop(_)
+                | Call::Push(..) => None,
+            })
+            .collect();
+        let unread = Body::Input {
+            text: "and then?".to_owned(),
+            when_busy: WhenBusy::Steer,
+        };
+        assert!(
+            matches!(pushed.as_slice(), [DaemonLine::Supervision(_), DaemonLine::Deliver(envelope)] if *envelope.body() == unread),
+            "{pushed:?}"
+        );
     }
 }

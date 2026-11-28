@@ -8,6 +8,7 @@
 //! - [`wire`]: the lines on the daemon's socket that carry commands, messages and pi's events.
 //! - [`daemon`]: the registry and the rules that change it, acting through a [`host::Host`].
 //! - [`host`]: the trait behind which the daemon reaches jj, nvim and connected pis.
+//! - [`store`]: the port, and its adapters, that keep the daemon's state across restarts.
 //!
 //! ```text
 //!  servery.nvim ─┐                       ┌─ pi (Orc) ── nvim ── folder
@@ -20,4 +21,5 @@ pub mod command;
 pub mod daemon;
 pub mod host;
 pub mod message;
+pub mod store;
 pub mod wire;
