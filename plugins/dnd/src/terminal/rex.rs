@@ -6,6 +6,10 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::process::Command;
+
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::actor::Pane;
 use crate::host::{HostError, Launch};
@@ -27,36 +31,99 @@ impl RexTerminals {
 
 impl Terminals for RexTerminals {
     fn launch(&mut self, launch: &Launch) -> Result<Pane, HostError> {
-        todo!()
+        launched(&self.rex(run_args(launch))?)
     }
 
     fn stop(&mut self, pane: &Pane) -> Result<(), HostError> {
-        todo!()
+        self.rex(["block", "close", block(pane)?].map(OsString::from))
+            .map(|_| ())
     }
 
     fn alive(&self, pane: &Pane) -> Result<bool, HostError> {
-        todo!()
+        running(&self.rex(["block", "call", "-b", block(pane)?, "process"].map(OsString::from))?)
+    }
+}
+
+impl RexTerminals {
+    /// Runs `rex` and returns what it printed, or what it said on failing.
+    fn rex(&self, args: impl IntoIterator<Item = OsString>) -> Result<Vec<u8>, HostError> {
+        let output = Command::new(&self.rex)
+            .args(args)
+            .output()
+            .map_err(|error| HostError(format!("rex didn't run: {error}")))?;
+
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            return Err(HostError(format!("rex failed: {}", said.trim())));
+        }
+        Ok(output.stdout)
     }
 }
 
 /// The arguments to `rex` that launch pi.
 fn run_args(launch: &Launch) -> Vec<OsString> {
-    todo!()
+    let mut args: Vec<OsString> = ["run", "--json", "--shell=none", "--focus=false", "--label"]
+        .map(OsString::from)
+        .into();
+    args.push(OsString::from(launch.name.to_string()));
+    args.extend([OsString::from("-c"), launch.cwd.clone().into_os_string()]);
+
+    if let Some(near) = launch.near.as_ref().and_then(|near| block(near).ok()) {
+        args.extend(["-s", near].map(OsString::from));
+    }
+
+    args.extend(["--", "pi", "--session"].map(OsString::from));
+    args.push(PathBuf::from(launch.session.clone()).into_os_string());
+
+    if let Some(model) = &launch.model {
+        args.extend([OsString::from("--model"), OsString::from(model.to_string())]);
+    }
+
+    args
+}
+
+#[derive(Deserialize)]
+struct Made {
+    block_ids: Vec<String>,
 }
 
 /// The pane `rex run --json` reports it made.
 fn launched(stdout: &[u8]) -> Result<Pane, HostError> {
-    todo!()
+    let made: Made = serde_json::from_slice(stdout)
+        .map_err(|error| HostError(format!("rex run printed no blocks: {error}")))?;
+    let block = made
+        .block_ids
+        .into_iter()
+        .next()
+        .ok_or_else(|| HostError("rex run made no block".to_owned()))?;
+
+    format!("{ADAPTER}:{block}")
+        .parse()
+        .map_err(|error| HostError(format!("rex made an unusable block {block:?}: {error}")))
+}
+
+/// What `rex block call process` reports; only whether these are set matters.
+#[derive(Deserialize)]
+struct Process {
+    last_exit: Option<IgnoredAny>,
+    child: Option<IgnoredAny>,
 }
 
 /// Whether `rex block call process` reports the program still running.
 fn running(stdout: &[u8]) -> Result<bool, HostError> {
-    todo!()
+    let process: Process = serde_json::from_slice(stdout)
+        .map_err(|error| HostError(format!("rex reported no process: {error}")))?;
+    Ok(process.last_exit.is_none() && process.child.is_some())
 }
 
 /// The block a pane names, if this adapter wrote it.
 fn block(pane: &Pane) -> Result<&str, HostError> {
-    todo!()
+    match pane.adapter() {
+        ADAPTER => Ok(pane.handle()),
+        other => Err(HostError(format!(
+            "the rex adapter can't act on a {other} pane"
+        ))),
+    }
 }
 
 #[cfg(test)]

@@ -168,7 +168,11 @@ impl FromStr for Model {
 /// As pi's `--model` takes it: `provider/id[:thinking]`.
 impl Display for Model {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        todo!()
+        write!(f, "{}/{}", self.provider, self.id)?;
+        match self.thinking {
+            Some(thinking) => write!(f, ":{thinking}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -222,6 +226,20 @@ impl FromStr for Thinking {
             "max" => Ok(Self::Max),
             _ => Err(UnknownThinking),
         }
+    }
+}
+
+impl Display for Thinking {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Off => "off",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        })
     }
 }
 

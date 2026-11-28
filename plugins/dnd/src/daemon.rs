@@ -22,7 +22,7 @@ use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 
 use crate::actor::{
-    Actor, ActorId, Author, CannotFree, Caps, Exit, Name, Place, Status, Supervision,
+    Actor, ActorId, Author, CannotFree, Caps, Exit, Name, Pane, Place, Status, Supervision,
 };
 use crate::command::{ActorCommand, Folder, Spawn, Target, UserCommand};
 use crate::host::{Host, HostError, Launch};
@@ -168,6 +168,7 @@ impl<H: Host> Daemon<H> {
             Folder::NewWorkspace { from } => Place::Owned(self.host.add_workspace(&from, &name)?),
         };
 
+        let near = self.near(&supervision);
         let launched = self
             .host
             .session(&context, place.cwd())
@@ -178,7 +179,7 @@ impl<H: Host> Daemon<H> {
                     session,
                     cwd: place.cwd().to_owned(),
                     model,
-                    near: None,
+                    near: near.clone(),
                 };
                 let pane = self.host.launch(&launch)?;
                 Ok((launch, pane))
@@ -222,7 +223,7 @@ impl<H: Host> Daemon<H> {
             session: actor.session().clone(),
             cwd: actor.place().cwd().to_owned(),
             model: None,
-            near: None,
+            near: self.near(actor.supervision()),
         };
         let pane = self.host.launch(&launch)?;
         self.actor_mut(&id).restart(pane);
@@ -438,6 +439,18 @@ impl<H: Host> Daemon<H> {
         FreeName {
             name: numbered.clone(),
             renamed: Some(numbered),
+        }
+    }
+
+    /// The pane of the parent an actor runs under, so it can open beside it.
+    fn near(&self, supervision: &Supervision) -> Option<Pane> {
+        match supervision {
+            Supervision::Free => None,
+            Supervision::Supervised { parent, .. } => self
+                .state
+                .actors
+                .get(parent)
+                .map(|parent| parent.pane().clone()),
         }
     }
 

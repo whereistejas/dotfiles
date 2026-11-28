@@ -5,7 +5,8 @@ block or an nvim server, through a terminal adapter), and optionally a jj worksp
 between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and
 servery.nvim are its clients, and talk to it over its socket. Today the crate holds the types and
 the daemon core (`Daemon`), tested against a fake `Host`, and the `Store` port with its SQLite
-adapter; the real `Host`, the socket loop and the binary are still to come.
+adapter, and the `Terminals` port with its Rex adapter; the real `Host`, the socket loop and the
+binary are still to come.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`, and the Rust rules in
 the global `AGENTS.md`. This file adds what is specific to dnd.
@@ -20,9 +21,10 @@ its end.
   implementation.
 - `Daemon` reaches the world only through `Host`. Its tests use `FakeHost` in `daemon.rs`,
   which records the calls, and assert on those.
-- `Host` and `Store` are ports with adapters, so a new backend (a terminal emulator, a database)
-  is a new adapter, not a change to `Daemon`. Every `Store` adapter runs the contract tests in
-  `store.rs`: add it to `adapters()` there.
+- `Host`, `Store` and `Terminals` are ports with adapters, so a new backend (a terminal
+  emulator, a database) is a new adapter, not a change to `Daemon`. Every `Store` adapter runs
+  the contract tests in `store.rs`: add it to `adapters()` there. A `Terminals` adapter tests its
+  pure parts (the arguments it builds, the output it parses), not the program it drives.
 
 - A test states one invariant, and its name says it as a sentence:
   `only_a_request_gets_a_reply`, `only_a_supervised_actor_reports`.

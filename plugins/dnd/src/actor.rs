@@ -92,6 +92,12 @@ impl TryFrom<String> for Name {
     }
 }
 
+impl Display for Name {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 impl From<Name> for String {
     fn from(name: Name) -> Self {
         name.0
