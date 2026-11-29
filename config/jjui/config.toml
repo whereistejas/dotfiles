@@ -1,6 +1,3 @@
-[ui]
-theme = "gruvbox-light"
-
 [diff]
 wrap = false
 
