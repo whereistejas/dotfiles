@@ -108,10 +108,10 @@ test("the transcript shows a message's text without the tag around it", () => {
 	}
 });
 
-test("a message pi queues behind a run is accepted at once, and consumed once it reaches the conversation", () => {
+test("a message pi queues behind a run is accepted only once it reaches the conversation, since pi may drop its queue", () => {
 	const { sent, inbox } = fake(true);
 	inbox.deliver(envelope("m1", { request: { text: "what's left?", when_busy: "steer" } }));
-	assert.deepEqual(sent, [{ accepted: "m1" }]);
+	assert.deepEqual(sent, []);
 
 	inbox.seen("m0");
 	inbox.seen("m1");
@@ -140,13 +140,14 @@ test("a message pi never took stays unacked, and goes to pi again when the daemo
 	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }]);
 });
 
-test("a message pi took is accepted again when delivered again, not shown twice", () => {
+test("a message that reached the conversation is accepted again when delivered again, not shown twice", () => {
 	const { calls, sent, inbox } = fake(true);
 	const twice = envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user");
 	inbox.deliver(twice);
+	inbox.seen("m1");
 	inbox.deliver(twice);
 	assert.equal(calls.length, 1);
-	assert.deepEqual(sent, [{ accepted: "m1" }, { accepted: "m1" }]);
+	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }, { accepted: "m1" }]);
 });
 
 test("while pi compacts, deliveries wait unacked and go to pi once it's done", () => {
