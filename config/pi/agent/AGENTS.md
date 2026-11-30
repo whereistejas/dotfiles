@@ -112,8 +112,8 @@ project or a known directory.
   more than ~1 minute; return control instead of waiting. Large scans and investigations may run in blocking mode
 - **Choose a forked goblin vs a subagent by context, not habit.** Both are goblins the
   `dnd` tool spawns: a pi TUI in a Rex tab beside yours that the user can join, and that
-  reports back at the end of every run. `dnd` needs Rex (in Neovim, the older `branch`
-  tool still works). Never run headless `pi -p` subagents
+  reports back at the end of every run. `dnd` needs Rex. Never run headless `pi -p`
+  subagents
   - **Subagent** (`dnd` spawn with `fresh: true`; the `subagents` skill) when the task fits
     in a written brief: base, files, steps, checks, what to push. Mechanical refactors,
     rebases, lockfile bumps and doc syncs are all of this kind. It starts with no

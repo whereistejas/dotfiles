@@ -72,7 +72,6 @@ The Neovim config expects these external tools to be installed:
 
 ### External Tools
 
-- `fd` — lists directories for the session switcher (`<space>s`)
 - `rg` — backs the live grep pickers (`?`, `<space>w`)
 - `mmdc` (optional) — renders mermaid fences (`npm install -g @mermaid-js/mermaid-cli`)
 
