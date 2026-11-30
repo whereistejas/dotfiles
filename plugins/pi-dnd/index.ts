@@ -29,6 +29,8 @@ const REGROUPS = new Set(["spawn", "close", "free", "adopt"]);
 /** The custom entry `/dnd` shows the forest as: drawn in the transcript, never sent to the model. */
 const FOREST = "dnd-forest";
 const TONES: Record<Tone, ThemeColor> = { running: "success", starting: "warning", dead: "dim" };
+/** The event every supervision the daemon tells goes out on, for other extensions such as pi-window-title. */
+const SUPERVISION = "dnd:supervision";
 
 interface Forest {
 	rows: Row[];
@@ -84,8 +86,10 @@ export default function (pi: ExtensionAPI) {
 			inbox?.deliver(line.deliver);
 			const { body } = line.deliver;
 			if ("report" in body || "down" in body) showGoblins();
-		} else if ("supervision" in line) supervision = line.supervision;
-		else if (line.renamed !== pi.getSessionName()) pi.setSessionName(line.renamed);
+		} else if ("supervision" in line) {
+			supervision = line.supervision;
+			pi.events.emit(SUPERVISION, supervision);
+		} else if (line.renamed !== pi.getSessionName()) pi.setSessionName(line.renamed);
 	}
 
 	async function listed(): Promise<Listed[]> {

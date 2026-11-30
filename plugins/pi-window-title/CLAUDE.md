@@ -1,7 +1,8 @@
 # pi-window-title
 
 Sets the terminal window title to a short, generated summary of the session,
-with a spinner while the agent runs.
+with a spinner while the agent runs and, for a dnd actor, a marker of its
+supervision that `pi-dnd` tells on pi's event bus.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`.
 

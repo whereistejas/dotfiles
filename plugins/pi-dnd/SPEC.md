@@ -99,6 +99,12 @@ The hook reads commands as typed: a push behind an alias or a script goes unseen
 Until the daemon says otherwise a pi is free, and it keeps the last supervision it heard
 while the daemon is away.
 
+Every supervision the daemon tells also goes out on pi's event bus (`pi.events`) as
+`dnd:supervision`, with the line's value, for other extensions: `pi-window-title` leads the
+terminal title with ⚫ while the actor is free and 🔴 while it's supervised. A pi off the
+socket hears none, so its title has no marker. dnd itself leaves Rex tabs unlabelled, so they
+show that title.
+
 ## The `dnd` tool
 
 One action per call, each an `ActorCommand` on the wire; the tool returns the daemon's

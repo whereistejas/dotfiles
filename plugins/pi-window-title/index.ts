@@ -6,9 +6,11 @@
  * spinner while the agent is running, then refreshes the summary when
  * the full agent run settles. The summary is saved in the session, so a resumed
  * session gets its title back straight away; a session that has messages
- * but no saved summary gets one generated as it starts.
+ * but no saved summary gets one generated as it starts. A dnd actor's title
+ * leads with ⚫ while it's free and 🔴 while it's supervised, as pi-dnd tells
+ * it on the event bus; a pi outside dnd gets no marker.
  *
- * Title format:  "<spinner> <summary> — <cwd>"
+ * Title format:  "<marker> <spinner> <summary> — <cwd>"
  *
  * Override the model with PI_TITLE_MODEL="provider/model-id" if you don't
  * have an Anthropic API key (e.g. routing Haiku through Bedrock).
@@ -68,6 +70,13 @@ function savedSummary(entries: SessionEntry[]): string {
 	return "";
 }
 
+/** ⚫ for a free dnd actor, 🔴 for a supervised one, and nothing for anything else. */
+function markerOf(supervision: unknown): string {
+	if (supervision === "free") return "⚫";
+	if (typeof supervision === "object" && supervision !== null && "supervised" in supervision) return "🔴";
+	return "";
+}
+
 function resolveModel() {
 	const override = process.env.PI_TITLE_MODEL;
 	if (override) {
@@ -84,6 +93,9 @@ export default function (pi: ExtensionAPI) {
 	let frameIndex = 0;
 	let summary = "";
 	let summarizing = false;
+	let marker = "";
+	/** The session's context once it has started, to repaint with when the supervision changes. */
+	let started: ExtensionContext | undefined;
 
 	const cwd = () => path.basename(process.cwd());
 
@@ -97,7 +109,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	function paint(ctx: ExtensionContext, spinner?: string) {
-		ctx.ui.setTitle(spinner ? `${spinner} ${baseLabel()}` : baseLabel());
+		ctx.ui.setTitle([marker, spinner, baseLabel()].filter(Boolean).join(" "));
 	}
 
 	function startSpinner(ctx: ExtensionContext) {
@@ -175,16 +187,19 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
-	pi.events.on(SUPERVISION, () => {
-		throw new Error("todo");
+	// Listening from the factory catches every supervision, whichever of the two extensions loads first.
+	pi.events.on(SUPERVISION, (supervision) => {
+		marker = markerOf(supervision);
+		if (started && !timer) paint(started);
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		started = ctx;
 		summary = savedSummary(ctx.sessionManager.getBranch() as SessionEntry[]);
 		paint(ctx);
 		if (!summary) void refreshSummary(ctx);
 		setTimeout(() => {
-			if (summary && !timer) paint(ctx);
+			if ((summary || marker) && !timer) paint(ctx);
 		}, RESTORE_REPAINT_MS);
 	});
 
