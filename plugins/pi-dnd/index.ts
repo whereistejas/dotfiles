@@ -3,11 +3,12 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { Component } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import { Connection, type Pushed } from "./connection.ts";
-import { forestLines, goblinStatus } from "./forest.ts";
+import { forestLines, goblinStatus, type Row, type Tone } from "./forest.ts";
 import { forkSession } from "./fork.ts";
 import { actorName, paneOf } from "./hello.ts";
 import { Inbox, MESSAGE_TAG, NOTICE_TAG, REPORT_TAG } from "./inbox.ts";
@@ -25,6 +26,14 @@ const STATUS = "dnd";
 const STATUS_MS = 10_000;
 /** The tool's actions after which this actor's goblins may have changed. */
 const REGROUPS = new Set(["spawn", "close", "free", "adopt"]);
+/** The custom entry `/dnd` shows the forest as: drawn in the transcript, never sent to the model. */
+const FOREST = "dnd-forest";
+const TONES: Record<Tone, ThemeColor> = { running: "success", starting: "warning", dead: "dim" };
+
+interface Forest {
+	rows: Row[];
+	me: ActorId;
+}
 
 /** Makes this pi an actor of the dnd daemon: it says hello, takes the messages the daemon delivers, reports how each
  * run settled, works under the caps its parent granted, and commands other actors through the `dnd` tool. */
@@ -178,8 +187,16 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 				return;
 			}
 			const rows = actors.map((actor) => ({ actor, doing: doingOf(actor.session) }));
-			ctx.ui.notify(rows.length > 0 ? forestLines(rows, ctx.sessionManager.getSessionId()).join("\n") : "No actors.", "info");
+			if (rows.length > 0) pi.appendEntry<Forest>(FOREST, { rows, me: ctx.sessionManager.getSessionId() });
+			else ctx.ui.notify("No actors.", "info");
 		},
+	});
+
+	// A notification is dimmed as a whole, so the forest draws itself, at the width the transcript has, padded like one.
+	pi.registerEntryRenderer<Forest>(FOREST, ({ data }, _options, theme): Component | undefined => {
+		if (!data) return undefined;
+		const paint = (tone: Tone, text: string) => theme.fg(TONES[tone], text);
+		return { render: (width) => forestLines(data.rows, data.me, width - 2, paint).map((line) => ` ${line}`), invalidate: () => {} };
 	});
 }
 
