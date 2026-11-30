@@ -29,8 +29,14 @@ export PATH="$BUN_INSTALL/bin:$PATH"
 export PATH="$HOME/.local/bin:$PATH"
 [ -d "$HOME/.cargo/bin" ] && export PATH="$HOME/.cargo/bin:$PATH"
 
-# Completions
-command -v jj >/dev/null && source <(jj util completion bash)
+# Completions, cached until jj changes: starting jj in every shell is slow here.
+if command -v jj >/dev/null; then
+    _jj_completion="${XDG_CACHE_HOME:-$HOME/.cache}/jj-completion.bash"
+    [ "$_jj_completion" -nt "$(command -v jj)" ] ||
+        { mkdir -p "${_jj_completion%/*}" && jj util completion bash > "$_jj_completion"; }
+    source "$_jj_completion"
+    unset _jj_completion
+fi
 
 # Aliases
 alias ..="cd .."
@@ -105,11 +111,6 @@ cfg-vimrc() { $EDITOR "$DOTFILES/config/nvim/init.lua" ;}
 cfg-git() { $EDITOR "$DOTFILES/gitconfig" ;}
 cfg-jj() { $EDITOR "$DOTFILES/config/jj/config.toml" ;}
 rld-bashrc() { source "$DOTFILES/bashrc" ;}
-
-# Interactive settings
-if [[ $- == *i* ]] && [ -t 1 ] && command -v fortune >/dev/null && command -v cowsay >/dev/null; then
-    fortune | cowsay
-fi
 
 
 # BEGIN opam configuration
