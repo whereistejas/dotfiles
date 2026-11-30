@@ -13,13 +13,14 @@ environment, which bash children inherit, so the daemon can tell whose processes
 Then it connects to `~/.local/state/dnd/dnd.sock` (or `$DND_SOCKET`) and says hello:
 
 ```json
-{"pi":{"actor":"<session id>","name":"<name>","session":"<session file>","cwd":"<cwd>","pane":"rex:<$REX_BLOCK>"}}
+{"pi":{"actor":"<session id>","name":"<name>","session":"<session file>","cwd":"<cwd>","pane":"rex:<$REX_BLOCK>","pid":<pi's pid>}}
 ```
 
 The pane is `rex:$REX_BLOCK` in Rex, else `nvim:$NVIM`. A pi in neither, or without a
 saved session, has nowhere the daemon could reach it, and stays off the socket. The name is
 the session name with whitespace turned into dashes, or `<cwd basename>-<last 8 characters
-of the id>`.
+of the id>`. The pid lets the daemon find what runs under pi, which `list` counts and
+`close` ends.
 
 While the daemon is down the extension retries with backoff (250 ms, doubling up to 5 s)
 and says hello again on every connect, under the session's current name. Lines pi sends

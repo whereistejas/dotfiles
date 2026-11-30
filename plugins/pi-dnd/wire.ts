@@ -13,6 +13,8 @@ export interface Hello {
 	cwd: string;
 	/** `<adapter>:<handle>`, like `rex:block:01a2…` or `nvim:/run/orc.pipe`. */
 	pane: string;
+	/** pi's process, so the daemon finds what runs under it. */
+	pid: number;
 }
 
 export type Opening = { pi: Hello };

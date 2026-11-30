@@ -39,7 +39,7 @@ export default function (pi: ExtensionAPI) {
 
 		const lines = new Connection({
 			socket: SOCKET,
-			hello: () => ({ actor, name: actorName(pi.getSessionName(), ctx.cwd, actor), session, cwd: ctx.cwd, pane }),
+			hello: () => ({ actor, name: actorName(pi.getSessionName(), ctx.cwd, actor), session, cwd: ctx.cwd, pane, pid: process.pid }),
 			onLine: (line) => receive(line),
 		});
 		connection = lines;

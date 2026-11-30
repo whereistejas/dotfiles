@@ -7,7 +7,7 @@ import { Connection, type Pushed } from "./connection.ts";
 import { FakeDaemon, tempSocket } from "./fake-daemon.ts";
 import type { Hello } from "./wire.ts";
 
-const hello: Hello = { actor: "01a20d51-6ee6-715e-835b-c0883aedcaee", name: "orc", session: "/s/orc.jsonl", cwd: "/repo", pane: "rex:block:1" };
+const hello: Hello = { actor: "01a20d51-6ee6-715e-835b-c0883aedcaee", name: "orc", session: "/s/orc.jsonl", cwd: "/repo", pane: "rex:block:1", pid: 4242 };
 
 function connect(socket: string, onLine: (line: Pushed) => void = () => {}): Connection {
 	const connection = new Connection({ socket, hello: () => hello, onLine, backoff: { first: 10, max: 40 } });
