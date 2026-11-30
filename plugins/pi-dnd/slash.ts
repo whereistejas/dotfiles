@@ -1,5 +1,5 @@
 import { listFilter } from "./tool.ts";
-import { LIST_STATUSES, type ListFilter, type UserCommand } from "./wire.ts";
+import { LIST_STATUSES, type ListFilter, type Response, type UserCommand } from "./wire.ts";
 
 const USAGE =
 	"use /dnd [--cwd DIR] [--name GLOB] [--status S] [--under NAME] to show the actors (S is live, running, idle or dead), or /dnd forget <name> to drop a dead one";
@@ -25,4 +25,21 @@ export function slashCommand(args: string, cwd: string): UserCommand {
 	}
 	if (given.status !== undefined && !(LIST_STATUSES as readonly string[]).includes(given.status)) throw new Error(USAGE);
 	return { list: listFilter(given as ListFilter, cwd) };
+}
+
+/** A line `/dnd` shows, and how loud. */
+export interface Notice {
+	text: string;
+	level: "info" | "warning";
+}
+
+/** Sends the command `/dnd <args>` asks for through `send`, with relative folders taken from `cwd`, and says how it
+ * went; a `list`, which the caller shows as the forest, comes back unsent. An error shows its own message, which
+ * names dnd already. */
+export async function runSubcommand(
+	args: string,
+	cwd: string,
+	send: (command: UserCommand) => Promise<Response>,
+): Promise<Notice | { list: ListFilter }> {
+	throw new Error(`todo ${args} ${cwd} ${send}`);
 }
