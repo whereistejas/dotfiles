@@ -115,3 +115,27 @@ test("every line but a response goes to the handler", async (t) => {
 	await new Promise((resolve) => setTimeout(resolve, 30));
 	assert.deepEqual(lines, [{ supervision: "free" }, { renamed: "orc-2" }]);
 });
+
+test("once the hello and the lines that waited are out, the pi hears it's connected, on every connect", async (t) => {
+	const socket = tempSocket();
+	t.after(() => fs.rmSync(path.dirname(socket), { recursive: true, force: true }));
+
+	const first = await FakeDaemon.listen(socket);
+	t.after(() => first.close());
+	const connection = new Connection({
+		socket,
+		hello: () => hello,
+		onLine: () => {},
+		onConnect: () => connection.send({ consumed: "after-hello" }),
+		backoff: { first: 10, max: 40 },
+	});
+	t.after(() => connection.stop());
+	connection.send({ accepted: "m1" });
+	connection.start();
+	assert.deepEqual(await first.received(3), [{ pi: hello }, { accepted: "m1" }, { consumed: "after-hello" }]);
+	await first.close();
+
+	const second = await FakeDaemon.listen(socket);
+	t.after(() => second.close());
+	assert.deepEqual(await second.received(2), [{ pi: hello }, { consumed: "after-hello" }]);
+});

@@ -9,6 +9,8 @@ export interface ConnectionOptions {
 	/** Asked again on every connect, so a reconnect says the current name. */
 	hello: () => Hello;
 	onLine: (line: Pushed) => void;
+	/** Called on every connect, once the hello and the lines that waited for it are out. */
+	onConnect?: () => void;
 	/** The first and the longest wait between attempts to connect, in milliseconds. */
 	backoff?: { first: number; max: number };
 }

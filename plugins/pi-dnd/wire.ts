@@ -23,7 +23,7 @@ export type PiLine = { accepted: MessageId } | { consumed: MessageId } | { settl
 
 export type DaemonLine = { deliver: Envelope } | { supervision: Supervision } | { renamed: string } | { response: Response };
 
-export type Response = "done" | { spawned: ActorId } | { actors: Actor[] } | { progress: string } | { refused: string };
+export type Response = "done" | { spawned: ActorId } | { actors: Listed[] } | { progress: string } | { refused: string };
 
 export type WhenBusy = "steer" | "queue";
 
@@ -105,4 +105,9 @@ export interface Actor {
 	pane: string;
 	supervision: Supervision;
 	status: Status;
+}
+
+/** An actor as `list` shows it, with how many processes its pi started that still run. */
+export interface Listed extends Actor {
+	processes: number;
 }
