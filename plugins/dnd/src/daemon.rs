@@ -990,7 +990,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A root the user starts through servery.
+    /// A root the user starts.
     fn start(
         daemon: &mut Daemon<FakeHost>,
         called: &str,

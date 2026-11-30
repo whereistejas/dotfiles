@@ -1,5 +1,5 @@
-//! `dnd`, the orchestrator of pi actors. The `dnd` binary is the daemon and nothing else: pi and
-//! servery.nvim are its clients, and talk to it only over its socket.
+//! `dnd`, the orchestrator of pi actors. The `dnd` binary is the daemon and nothing else: its
+//! clients, pi and anything that sends a command for the user, talk to it only over its socket.
 //!
 //! - [`actor`]: an [`actor::Actor`] is a pi session, the pane its terminal runs in and its folder, and its one
 //!   edge in the supervision tree.
@@ -14,9 +14,9 @@
 //! - [`server`]: the socket the binary serves, its connections and the lines on them.
 //!
 //! ```text
-//!  servery.nvim ─┐                       ┌─ pi (Orc) ── pane ── folder
-//!                ├── dnd.sock ── daemon ─┼─ pi (goblin) ── pane ── jj workspace
-//!  pi ───────────┘                       └─ pi (goblin) ── pane ── borrowed folder
+//!  user ─┐                       ┌─ pi (Orc) ── pane ── folder
+//!        ├── dnd.sock ── daemon ─┼─ pi (goblin) ── pane ── jj workspace
+//!  pi ───┘                       └─ pi (goblin) ── pane ── borrowed folder
 //! ```
 
 pub mod actor;

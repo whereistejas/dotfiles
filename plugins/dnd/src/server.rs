@@ -1,4 +1,4 @@
-//! The daemon's socket: the connections of pi and servery, and the lines on them.
+//! The daemon's socket: the connections of pis and of the user's commands, and the lines on them.
 //!
 //! [`serve`] accepts connections on `dnd.sock` and gives each a reader thread, which turns what
 //! the client writes into [`Event`]s on one channel. One thread owns the [`Server`] and handles

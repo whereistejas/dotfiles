@@ -2,11 +2,11 @@
 
 The orchestrator for pi actors: each actor is a pi session, the Rex block its terminal runs in,
 and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
-between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and
-servery.nvim are its clients, and talk to it over its socket. The crate holds the types, the
-daemon core (`Daemon`), tested against a fake `Host`, the `Store` port with its SQLite adapter,
-the `Terminals` port with its Rex adapter, `LocalHost`, the real `Host`, and the socket server
-(`server.rs`) that `src/main.rs` runs.
+between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and anything
+that sends a command for the user are its clients, and talk to it over its socket. The crate holds
+the types, the daemon core (`Daemon`), tested against a fake `Host`, the `Store` port with its
+SQLite adapter, the `Terminals` port with its Rex adapter, `LocalHost`, the real `Host`, and the
+socket server (`server.rs`) that `src/main.rs` runs.
 
 ## Running it
 
@@ -60,7 +60,7 @@ its end.
 
 ## Types
 
-- Parse, don't validate. Strings and paths from outside (the socket, pi, servery) become types
+- Parse, don't validate. Strings and paths from outside (the socket, pi, Rex) become types
   through `FromStr` or `TryFrom`, once, at the boundary: `Name`, `SessionFile`, `Model`.
 - A type with rules keeps its fields private, and its constructors are the rules: an `Envelope`
   can only be made by `Envelope::address`, `reply_to`, `report`, `down` or `notice` (and, inside

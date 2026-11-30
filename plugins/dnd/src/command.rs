@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::actor::{ActorId, Caps, Name, NameError, SessionFile};
 use crate::message::Outgoing;
 
-/// What the user asks through servery.
+/// What the user asks, one command per connection.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UserCommand {
