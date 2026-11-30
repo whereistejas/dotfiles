@@ -1,6 +1,21 @@
 if vim.g.loaded_jumanji then return end
 vim.g.loaded_jumanji = true
 
+-- Normal's text a fifth of the way into its background, or Comment's colour
+-- under a theme that leaves Normal's colours to the terminal.
+local function faded()
+	local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+	if not (normal.fg and normal.bg) then return vim.api.nvim_get_hl(0, { name = "Comment", link = false }).fg end
+
+	local out = 0
+	for shift = 0, 16, 8 do
+		local fg = bit.band(bit.rshift(normal.fg, shift), 0xff)
+		local bg = bit.band(bit.rshift(normal.bg, shift), 0xff)
+		out = out + bit.lshift(math.floor(fg + (bg - fg) / 5 + 0.5), shift)
+	end
+	return out
+end
+
 -- A group to link to, or one to take only the colour of: the parts of a
 -- commit row drop the italics many themes give Comment.
 local function set_highlights()
@@ -31,6 +46,7 @@ local function set_highlights()
 			vim.api.nvim_set_hl(0, name, { fg = from.fg, ctermfg = from.ctermfg, bold = spec.bold, default = true })
 		end
 	end
+	vim.api.nvim_set_hl(0, "JumanjiDetail", { fg = faded(), default = true })
 end
 
 set_highlights()

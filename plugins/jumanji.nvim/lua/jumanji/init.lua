@@ -156,14 +156,14 @@ local function render(buf)
 		else
 			push(item.graph, "JumanjiGraph")
 			if item.kind == "message" then
-				push(item.text)
+				push(item.text, "JumanjiDetail")
 			elseif item.kind == "file" then
 				push(item.file.status, STATUS_HL[item.file.status] or "JumanjiFileModified")
 				push(" ")
 				if item.file.source ~= item.file.path then
-					push(item.file.source .. " \u{2192} ")
+					push(item.file.source .. " \u{2192} ", "JumanjiDetail")
 				end
-				push(item.file.path)
+				push(item.file.path, "JumanjiDetail")
 			end
 		end
 		lines[i], line_marks[i] = finish()
