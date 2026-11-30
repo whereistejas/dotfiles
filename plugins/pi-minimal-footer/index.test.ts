@@ -29,3 +29,13 @@ test("session_start mounts the footer without waiting on jj or git", async (t) =
 	assert.notEqual(await Promise.race([started, timeout]), "timeout");
 	assert.equal(footers, 1);
 });
+
+test("turn_end refreshes the rev without holding up the turn", async () => {
+	const handlers = new Map();
+	extension({ on: (name, handler) => handlers.set(name, handler) });
+
+	const ended = handlers.get("turn_end")({}, { cwd: process.cwd() });
+	const timeout = new Promise((resolve) => setTimeout(() => resolve("timeout"), 200));
+
+	assert.notEqual(await Promise.race([ended, timeout]), "timeout");
+});

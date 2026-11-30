@@ -181,8 +181,8 @@ export default function (pi: ExtensionAPI) {
 		void refresh(ctx.cwd);
 	});
 
-	pi.on("turn_end", async (_event, ctx) => {
-		await refresh(ctx.cwd);
+	pi.on("turn_end", (_event, ctx) => {
+		void refresh(ctx.cwd);
 	});
 
 	pi.on("session_shutdown", async () => {
