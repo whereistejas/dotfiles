@@ -16,6 +16,7 @@
   ],
   "extensions": [
     "~/build/dotfiles/plugins/pi-branch",
+    "~/build/dotfiles/plugins/pi-dnd",
     "~/build/dotfiles/plugins/pi-nvim-terminal",
     "~/build/dotfiles/plugins/pi-window-title",
     "~/build/dotfiles/plugins/pi-minimal-footer",
