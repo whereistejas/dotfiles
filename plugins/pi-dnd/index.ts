@@ -8,7 +8,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import { Connection, type Pushed, userCommand } from "./connection.ts";
-import { forestLines, goblinStatus, type Row, type Tone } from "./forest.ts";
+import { FOREST_TYPE, forestLines, goblinStatus, type Row, type Tone } from "./forest.ts";
 import { forkSession } from "./fork.ts";
 import { actorName, paneOf } from "./hello.ts";
 import { Inbox, MESSAGE_TAG, NOTICE_TAG, REPORT_TAG } from "./inbox.ts";
@@ -27,8 +27,6 @@ const STATUS = "dnd";
 const STATUS_MS = 10_000;
 /** The tool's actions after which this actor's goblins may have changed. */
 const REGROUPS = new Set(["spawn", "close", "free", "adopt"]);
-/** The custom entry `/dnd` shows the forest as: drawn in the transcript, never sent to the model. */
-const FOREST = "dnd-forest";
 const TONES: Record<Tone, ThemeColor> = { running: "success", starting: "warning", dead: "dim" };
 /** The event every supervision the daemon tells goes out on, for other extensions such as pi-window-title. */
 const SUPERVISION = "dnd:supervision";
@@ -210,13 +208,13 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 				return;
 			}
 			const rows = actors.map((actor) => ({ actor, doing: doingOf(actor.session) }));
-			if (rows.length > 0) pi.appendEntry<Forest>(FOREST, { rows, me: ctx.sessionManager.getSessionId() });
+			if (rows.length > 0) pi.appendEntry<Forest>(FOREST_TYPE, { rows, me: ctx.sessionManager.getSessionId() });
 			else ctx.ui.notify("No actors.", "info");
 		},
 	});
 
 	// A notification is dimmed as a whole, so the forest draws itself, at the width the transcript has, padded like one.
-	pi.registerEntryRenderer<Forest>(FOREST, ({ data }, _options, theme): Component | undefined => {
+	pi.registerEntryRenderer<Forest>(FOREST_TYPE, ({ data }, _options, theme): Component | undefined => {
 		if (!data) return undefined;
 		const paint = (tone: Tone, text: string) => theme.fg(TONES[tone], text);
 		return { render: (width) => forestLines(data.rows, data.me, width - 2, paint).map((line) => ` ${line}`), invalidate: () => {} };

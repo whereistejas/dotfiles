@@ -19,6 +19,8 @@ Run `node --test` with Node 22 (the nvm default, which pi runs on). `index.ts` a
 
 - `connection.test.ts` runs `connection.ts` against `fake-daemon.ts` on a temporary socket.
 - `inbox.test.ts` and `tool.test.ts` use fakes of the pi API and of the session.
+- What a fork keeps is in `forked.ts`, so `forked.test.ts` tests it on entries made by hand;
+  `fork.ts` only reads and writes the session files.
 - `policy.test.ts` makes throwaway jj repos and injects the runner, so it never calls
   `jj git push`.
 

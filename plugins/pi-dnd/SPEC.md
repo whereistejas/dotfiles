@@ -129,7 +129,8 @@ One action per call, each an `ActorCommand` on the wire; the tool returns the da
 
 The caps default to none (`tools: all`); `model` defaults to this session's model and
 thinking level. A fork is written by the extension: the active path up to now, without the
-`dnd` calls, notices, or tool calls left without a result, and without signed thinking.
+`dnd` calls, notices, `/dnd` forests, or tool calls left without a result, and without
+signed thinking.
 Each outgoing message gets a fresh UUID as its id.
 
 ## The footer and `/dnd`
