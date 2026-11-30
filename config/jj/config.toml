@@ -5,7 +5,6 @@ email = "email@whereistejas.xyz"
 [signing]
 behavior = "own"
 backend = "ssh"
-key = "~/.ssh/beacon2.pub"
 backends.ssh.allowed-signers = "~/.ssh/allowed_signers"
 
 [aliases]

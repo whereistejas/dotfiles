@@ -9,7 +9,6 @@
 **/config/jj/workspaces
 
 # Misc config
-**/config/beacon
 **/config/github-copilot
 **/config/karabiner/automatic_backups
 **/config/hunk/state.json
@@ -42,13 +41,6 @@ config/pi/agent/fff/**
 config/pi/agent/auth.json
 config/pi/agent/trust.json
 config/pi/agent/mcp-auth.json
-
-# Beacon-specific skills (keep local, don't commit)
-config/pi/agent/skills/beacon-code-review/
-config/pi/agent/skills/bi-mcp/
-config/pi/agent/skills/gitlab/
-config/pi/agent/skills/gitolite/
-config/pi/agent/skills/jira/
 
 # Rust build artifacts
 **/target/
