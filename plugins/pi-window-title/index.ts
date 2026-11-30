@@ -24,6 +24,8 @@ const MAX_SUMMARY_CHARS = 48;
 const SUMMARY_ENTRY = "window-title";
 // pi paints its default title after session_start handlers finish.
 const RESTORE_REPAINT_MS = 1000;
+/** The event pi-dnd tells this pi's dnd supervision on: "free", or `{ supervised: … }`. */
+const SUPERVISION = "dnd:supervision";
 
 type ContentBlock = { type?: string; text?: string };
 type SessionEntry = {
@@ -172,6 +174,10 @@ export default function (pi: ExtensionAPI) {
 			summarizing = false;
 		}
 	}
+
+	pi.events.on(SUPERVISION, () => {
+		throw new Error("todo");
+	});
 
 	pi.on("session_start", async (_event, ctx) => {
 		summary = savedSummary(ctx.sessionManager.getBranch() as SessionEntry[]);
