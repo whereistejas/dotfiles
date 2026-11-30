@@ -1,6 +1,5 @@
 # Raycast
 **/config/raycast
-**/config/raycast-x
 
 # Jujutsu
 **/jj/repos
@@ -13,8 +12,6 @@
 **/config/karabiner/automatic_backups
 **/config/hunk/state.json
 **/config/cni
-**/config/zed
-**/config/cognition/skills
 **/config/dev-container
 
 **/.claude/
@@ -27,7 +24,6 @@ config/pi/*
 !config/pi/agent/
 # But ignore these in agent/
 config/pi/agent/sessions/**
-config/pi/agent/branches/**
 config/pi/agent/bin/**
 config/pi/agent/git/**
 config/pi/agent/npm/**
@@ -44,7 +40,3 @@ config/pi/agent/mcp-auth.json
 
 # Rust build artifacts
 **/target/
-
-
-# Work log migration mapping (contains internal ticket/MR data)
-config/pi/agent/skills/worklog/migration/

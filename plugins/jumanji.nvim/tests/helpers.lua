@@ -71,7 +71,7 @@ M.make_stale = function(repo)
 end
 
 ---Start an nvim with jumanji loaded, in `dir`. A UI attaches and then
----detaches, as when servery leaves a session running in the background:
+---detaches, as when a session is left running in the background:
 ---from then on, a message that needs a hit-enter prompt blocks the nvim.
 ---@param dir string
 ---@return jumanji.test.Nvim
