@@ -181,4 +181,5 @@ A closed actor stays listed, dead, until it's forgotten, so `resume` can reopen 
 `/dnd forget <name>` drops a dead actor and its goblins, all dead too, from the daemon, so
 they leave the forest; their session files and folders stay. It's a command for the user,
 sent on a connection of its own as the CLI sends one, so the `dnd` tool can't forget.
-Anything else after `/dnd` is refused, naming the two forms.
+Anything else after `/dnd` is refused, naming the two forms. A failure shows its own
+message, which names dnd once: `dnd refused: …` for a refusal.

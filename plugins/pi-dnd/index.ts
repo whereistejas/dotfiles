@@ -15,7 +15,7 @@ import { actorName, paneOf } from "./hello.ts";
 import { type Delivered, Inbox, MESSAGE_TAG, MESSAGE_TYPE, NOTICE_TAG, NOTICE_TYPE, REPORT_TAG } from "./inbox.ts";
 import { type Entry, lastAnswer, outcome } from "./outcome.ts";
 import { blockReason, type Runner, TEMP_ROOTS } from "./policy.ts";
-import { slashCommand } from "./slash.ts";
+import { runSubcommand } from "./slash.ts";
 import { summaryOf } from "./summary.ts";
 import { ACTIONS, describe, TOOL_NAME, toCommand } from "./tool.ts";
 import { type ActorId, type Envelope, LIST_STATUSES, type ListFilter, type Listed, type Supervision } from "./wire.ts";
@@ -209,16 +209,17 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 	pi.registerCommand("dnd", {
 		description: "What each dnd actor is doing, your own tree first, through `--cwd DIR`, `--name GLOB`, `--status S` and `--under NAME` if given; `forget <name>` drops a dead one",
 		handler: async (args, ctx) => {
+			const asked = await runSubcommand(args, ctx.cwd, (command) => userCommand(SOCKET, command));
+			if (!("list" in asked)) {
+				ctx.ui.notify(asked.text, asked.level);
+				return;
+			}
+
 			let actors: Listed[];
 			try {
-				const command = slashCommand(args, ctx.cwd);
-				if (!("list" in command)) {
-					ctx.ui.notify(`dnd: ${describe(await userCommand(SOCKET, command))}`, "info");
-					return;
-				}
-				actors = await listed(command.list);
+				actors = await listed(asked.list);
 			} catch (error) {
-				ctx.ui.notify(`dnd: ${(error as Error).message}`, "warning");
+				ctx.ui.notify((error as Error).message, "warning");
 				return;
 			}
 			const rows = actors.map((actor) => ({ actor, doing: doingOf(actor.session) }));

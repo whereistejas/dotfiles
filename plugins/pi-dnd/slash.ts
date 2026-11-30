@@ -1,4 +1,4 @@
-import { listFilter } from "./tool.ts";
+import { describe, listFilter } from "./tool.ts";
 import { LIST_STATUSES, type ListFilter, type Response, type UserCommand } from "./wire.ts";
 
 const USAGE =
@@ -41,5 +41,11 @@ export async function runSubcommand(
 	cwd: string,
 	send: (command: UserCommand) => Promise<Response>,
 ): Promise<Notice | { list: ListFilter }> {
-	throw new Error(`todo ${args} ${cwd} ${send}`);
+	try {
+		const command = slashCommand(args, cwd);
+		if ("list" in command) return command;
+		return { text: `dnd: ${describe(await send(command))}`, level: "info" };
+	} catch (error) {
+		return { text: (error as Error).message, level: "warning" };
+	}
 }
