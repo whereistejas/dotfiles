@@ -85,7 +85,7 @@ function resolveModel() {
 		return getModel(provider as any, rest.join("/") as any);
 	}
 	// biome-ignore lint/suspicious/noExplicitAny: keep this resilient across model-table renames
-	return getModel("anthropic" as any, "claude-haiku-4-5" as any);
+	return getModel("anthropic" as any, "claude-haiku-5-5" as any);
 }
 
 export default function (pi: ExtensionAPI) {
