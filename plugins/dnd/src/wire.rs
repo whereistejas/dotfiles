@@ -50,6 +50,9 @@ pub struct Hello {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PiLine {
+    /// pi started a run, on a message the daemon delivered or not, and again on every connect while
+    /// it runs. The run lasts until it's [`Settled`](PiLine::Settled).
+    Started,
     Accepted(MessageId),
     Consumed(MessageId),
     Settled(Outcome),

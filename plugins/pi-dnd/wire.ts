@@ -19,7 +19,7 @@ export interface Hello {
 
 export type Opening = { pi: Hello };
 
-export type PiLine = { accepted: MessageId } | { consumed: MessageId } | { settled: Outcome } | { command: ActorCommand };
+export type PiLine = "started" | { accepted: MessageId } | { consumed: MessageId } | { settled: Outcome } | { command: ActorCommand };
 
 export type DaemonLine = { deliver: Envelope } | { supervision: Supervision } | { renamed: string } | { response: Response };
 

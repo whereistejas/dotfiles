@@ -119,6 +119,7 @@ impl<H: Host, S: Store, P: Peer> Server<H, S, P> {
                 Err(error) => refuse(id, peer, line, &error),
             },
             Connection::Pi(actor, peer) => match serde_json::from_str(line) {
+                Ok(PiLine::Started) => self.daemon.started(actor),
                 Ok(PiLine::Accepted(message)) => self.daemon.accepted(actor, &message),
                 Ok(PiLine::Consumed(message)) => self.daemon.consumed(actor, &message),
                 Ok(PiLine::Settled(outcome)) => self.daemon.settled(actor, outcome),
@@ -381,6 +382,16 @@ mod tests {
                 (&command, vec![expected], true)
             );
         }
+    }
+
+    #[test]
+    fn a_pi_that_starts_a_run_marks_its_actor_running() {
+        let mut server = server();
+        pi(&mut server, 1, 1, "orc");
+
+        say(&mut server, 1, json!("started"));
+
+        assert_eq!(status(&server, 1), Some(Status::Running));
     }
 
     #[test]

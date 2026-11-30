@@ -392,6 +392,11 @@ impl<H: Host> Daemon<H> {
         self.mark(actor, message, Delivery::Consumed);
     }
 
+    /// Its pi started a run, whatever started it. It runs until it settles.
+    pub fn started(&mut self, actor: &ActorId) {
+        todo!("{actor}")
+    }
+
     /// A run ended: report to the parent and answer the requests the run consumed.
     pub fn settled(&mut self, actor: &ActorId, outcome: Outcome) {
         let Some(settled) = self.state.actors.get_mut(actor) else {
@@ -1650,43 +1655,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn accepting_a_message_runs_its_actor_unless_it_is_a_notice() {
+    fn an_actor_runs_from_its_pis_start_until_it_settles() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let stray = orc_peer(&mut daemon);
-        daemon
-            .from_actor(
-                &orc,
-                ActorCommand::Adopt {
-                    actor: Target::Id(stray),
-                    caps: Caps::default(),
-                },
-            )
-            .expect("the adopt succeeds");
-        let notice = daemon.state().messages()[0].envelope.id().clone();
-        daemon
-            .from_actor(
-                &orc,
-                ActorCommand::Send {
-                    to: Target::Id(stray),
-                    message: outgoing("input", "go on"),
-                },
-            )
-            .expect("the send succeeds");
-
-        let cases = [
-            ("a notice", notice, Status::Idle),
-            ("an input", MessageId::new("input"), Status::Running),
-        ];
-
-        for (case, message, expected) in cases {
-            daemon.accepted(&stray, &message);
-            let status = find(&mut daemon, &stray)
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        let status = |daemon: &mut Daemon<FakeHost>| {
+            find(daemon, &goblin)
                 .expect("the actor is listed")
                 .status()
-                .clone();
-            assert_eq!((case, status), (case, expected));
-        }
+                .clone()
+        };
+
+        daemon.accepted(&goblin, &MessageId::new("task-goblin"));
+        let accepted = status(&mut daemon);
+        daemon.started(&goblin);
+        let started = status(&mut daemon);
+        daemon.settled(&goblin, answered("done"));
+        let settled = status(&mut daemon);
+
+        assert_eq!(
+            [accepted, started, settled],
+            [Status::Idle, Status::Running, Status::Idle]
+        );
     }
 
     #[test]
