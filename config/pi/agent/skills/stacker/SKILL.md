@@ -32,7 +32,7 @@ stale. Rebuild the state from the plan, jj and the forge at the start of every p
   when the default branch has another name.
 - **The forge**: work this out from the remote's URL. If it's GitLab, use the official
   `glab` CLI for every MR operation; if it's GitHub, use `gh`. A plain gitolite host has
-  no MRs, so there you skip every forge step (see the `gitolite` skill for pushing).
+  no MRs, so there you skip every forge step.
 
 ## Standing permissions
 
