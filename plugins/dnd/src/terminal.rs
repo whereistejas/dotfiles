@@ -29,4 +29,9 @@ pub trait Terminals {
     /// an adopt, or on its own when it became a root. A pane the adapter didn't write stays where
     /// it is.
     fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError>;
+
+    /// Labels the terminal with the actor's name, marked as a goblin of the parent whose pane is
+    /// `near` or as a root. Launch and rehome label the terminals they touch the same way. A pane
+    /// the adapter didn't write keeps its label.
+    fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError>;
 }

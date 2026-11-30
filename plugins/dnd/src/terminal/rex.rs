@@ -105,6 +105,10 @@ impl Terminals for RexTerminals {
         self.end_if_empty(&to)?;
         moved.map(drop).map_err(HostError::from)
     }
+
+    fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
+        todo!()
+    }
 }
 
 impl RexTerminals {
@@ -167,27 +171,9 @@ struct Placed {
 }
 
 /// The arguments to `rex` that launch pi in a new window of `session`, which a block's full id
-/// names too.
+/// names too, with the window labelled for the actor's role.
 fn run_args(launch: &Launch, session: &str, socket: &Path) -> Vec<OsString> {
-    let mut args: Vec<OsString> = ["run", "--json", "--shell=none", "--focus=false", "--label"]
-        .map(OsString::from)
-        .into();
-    args.push(OsString::from(launch.name.to_string()));
-    args.extend([OsString::from("-c"), launch.cwd.clone().into_os_string()]);
-    args.extend(["-s", session].map(OsString::from));
-
-    args.extend(["--", "env"].map(OsString::from));
-    let mut socket_var = OsString::from("DND_SOCKET=");
-    socket_var.push(socket);
-    args.push(socket_var);
-    args.extend(["pi", "--session"].map(OsString::from));
-    args.push(PathBuf::from(launch.session.clone()).into_os_string());
-
-    if let Some(model) = &launch.model {
-        args.extend([OsString::from("--model"), OsString::from(model.to_string())]);
-    }
-
-    args
+    todo!()
 }
 
 /// The arguments to `rex` that make an empty session labelled with an actor's name.
@@ -196,6 +182,17 @@ fn create_args(name: &Name) -> Vec<OsString> {
     ["api", "call", "session.create", &label]
         .map(OsString::from)
         .into()
+}
+
+/// The label of an actor's tab: its name, marked ⚫ for a root and 🔴 for a goblin of the parent
+/// whose pane is `near`.
+fn tab_label(name: &Name, near: Option<&Pane>) -> String {
+    todo!()
+}
+
+/// The arguments to `rex` that label the window a block sits in.
+fn label_args(placed: &Placed, label: &str) -> Vec<OsString> {
+    todo!()
 }
 
 /// The arguments to `rex` that move a window to another session.
@@ -320,8 +317,8 @@ mod tests {
     use crate::host::{HostError, Launch};
 
     use super::{
-        Placed, block, create_args, created, gone, inspected, launched, run_args, running,
-        transfer_args, windowless,
+        Placed, block, create_args, created, gone, inspected, label_args, launched, run_args,
+        running, tab_label, transfer_args, windowless,
     };
 
     const BLOCK: &str = "block:01a22267-84c1-7b62-a8a6-5354b73be333";
@@ -334,7 +331,7 @@ mod tests {
             .expect("test panes name an adapter and a handle")
     }
 
-    fn launch(model: Option<&str>) -> Launch {
+    fn launch(model: Option<&str>, near: Option<Pane>) -> Launch {
         Launch {
             actor: ActorId::from(Uuid::from_u128(1)),
             name: "goblin".parse().expect("no whitespace"),
@@ -342,7 +339,7 @@ mod tests {
                 .expect("an absolute .jsonl path"),
             cwd: PathBuf::from("/code/repo-goblin"),
             model: model.map(|model| model.parse().expect("a provider/id model")),
-            near: None,
+            near,
         }
     }
 
@@ -351,18 +348,21 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_runs_pi_on_its_session_and_the_daemons_socket_in_a_background_window() {
-        let base = [
-            "run",
-            "--json",
-            "--shell=none",
-            "--focus=false",
-            "--label",
-            "goblin",
-            "-c",
-            "/code/repo-goblin",
-            "-s",
-        ];
+    fn a_launch_runs_pi_on_its_session_and_the_daemons_socket_in_a_background_labelled_window() {
+        let window = |label: &str| {
+            [
+                "window",
+                "new",
+                label,
+                "--json",
+                "--shell=none",
+                "--focus=false",
+                "-c",
+                "/code/repo-goblin",
+                "-s",
+            ]
+            .map(str::to_owned)
+        };
         let pi = [
             "--",
             "env",
@@ -371,32 +371,33 @@ mod tests {
             "--session",
             "/sessions/g.jsonl",
         ];
+        let near = || Some(pane(&format!("rex:{BLOCK}")));
+        let line = |window: [String; 9], session: &str, tail: &[&str]| {
+            let window: Vec<&str> = window.iter().map(String::as_str).collect();
+            args(&[&window[..], &[session], &pi[..], tail].concat())
+        };
 
         let cases = [
             (
-                "a root's own session",
-                launch(None),
+                "a root in its own session",
+                launch(None, None),
                 SESSION,
-                args(&[&base[..], &[SESSION], &pi[..]].concat()),
+                line(window("⚫ goblin"), SESSION, &[]),
             ),
             (
-                "the session of the parent's block",
-                launch(None),
+                "a goblin in the session of its parent's block",
+                launch(None, near()),
                 BLOCK,
-                args(&[&base[..], &[BLOCK], &pi[..]].concat()),
+                line(window("🔴 goblin"), BLOCK, &[]),
             ),
             (
                 "a model",
-                launch(Some("anthropic/claude-opus:high")),
+                launch(Some("anthropic/claude-opus:high"), None),
                 SESSION,
-                args(
-                    &[
-                        &base[..],
-                        &[SESSION],
-                        &pi[..],
-                        &["--model", "anthropic/claude-opus:high"],
-                    ]
-                    .concat(),
+                line(
+                    window("⚫ goblin"),
+                    SESSION,
+                    &["--model", "anthropic/claude-opus:high"],
                 ),
             ),
         ];
@@ -405,6 +406,44 @@ mod tests {
             let socket = Path::new("/state/dnd.sock");
             assert_eq!((case, run_args(&launch, session, socket)), (case, expected));
         }
+    }
+
+    #[test]
+    fn a_tab_is_marked_black_for_a_root_and_red_for_a_goblin() {
+        let name = "orc".parse().expect("no whitespace");
+        let parent = pane(&format!("rex:{BLOCK}"));
+
+        let cases = [
+            ("a root", None, "⚫ orc"),
+            ("a goblin", Some(&parent), "🔴 orc"),
+        ];
+
+        for (case, near, expected) in cases {
+            assert_eq!(
+                (case, tab_label(&name, near).as_str()),
+                (case, expected)
+            );
+        }
+    }
+
+    #[test]
+    fn a_label_goes_on_the_window_its_block_sits_in() {
+        let placed = Placed {
+            session: SESSION.to_owned(),
+            window: WINDOW.to_owned(),
+        };
+
+        assert_eq!(
+            label_args(&placed, "🔴 goblin"),
+            args(&[
+                "api",
+                "call",
+                "-s",
+                SESSION,
+                "session.set_window_label",
+                &format!(r#"{{"label":"🔴 goblin","window_id":"{WINDOW}"}}"#),
+            ])
+        );
     }
 
     #[test]

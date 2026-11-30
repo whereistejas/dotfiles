@@ -56,6 +56,10 @@ pub trait Host {
     /// its own for an actor that became a root.
     fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError>;
 
+    /// Labels the terminal of a pi the daemon didn't launch with the actor's name and its role,
+    /// as a launch labels its own. A label is cosmetic, so a failure only goes to the log.
+    fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>);
+
     /// A compact view of the session's latest turns.
     fn peek(&mut self, session: &SessionFile) -> Result<String, HostError>;
 

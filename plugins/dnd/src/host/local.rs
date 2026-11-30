@@ -72,6 +72,10 @@ impl<T: Terminals> Host for LocalHost<T> {
         self.terminals.rehome(pane, name, near)
     }
 
+    fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) {
+        todo!()
+    }
+
     fn peek(&mut self, session: &SessionFile) -> Result<String, HostError> {
         peek(session)
     }
@@ -109,12 +113,14 @@ mod tests {
 
     use super::LocalHost;
 
-    /// Records what it's asked to launch, stop and rehome.
+    /// Records what it's asked to launch, stop, rehome and label, and fails to label `failing`.
     #[derive(Default)]
     struct FakeTerminals {
         launched: Vec<Launch>,
         stopped: Vec<Pane>,
         rehomed: Vec<(Pane, Name, Option<Pane>)>,
+        labelled: Vec<(Pane, Name, Option<Pane>)>,
+        failing: Option<Pane>,
     }
 
     impl Terminals for FakeTerminals {
@@ -139,6 +145,21 @@ mod tests {
             near: Option<&Pane>,
         ) -> Result<(), HostError> {
             self.rehomed
+                .push((pane.clone(), name.clone(), near.cloned()));
+            Ok(())
+        }
+
+        fn label(
+            &mut self,
+            pane: &Pane,
+            name: &Name,
+            near: Option<&Pane>,
+        ) -> Result<(), HostError> {
+            if self.failing.as_ref() == Some(pane) {
+                return Err(HostError("the tab wasn't labelled".to_owned()));
+            }
+
+            self.labelled
                 .push((pane.clone(), name.clone(), near.cloned()));
             Ok(())
         }
@@ -200,6 +221,21 @@ mod tests {
         );
         assert_eq!(host.terminals.launched, [launch]);
         assert_eq!(host.terminals.stopped, [pane()]);
+    }
+
+    #[test]
+    fn a_label_goes_to_the_terminals_and_a_failed_one_is_only_logged() {
+        let mut host = host();
+        let name: Name = "orc".parse().expect("a valid name");
+        let failing: Pane = "fake:2"
+            .parse()
+            .expect("a pane names an adapter and a handle");
+        host.terminals.failing = Some(failing.clone());
+
+        host.label(&pane(), &name, None);
+        host.label(&failing, &name, None);
+
+        assert_eq!(host.terminals.labelled, [(pane(), name, None)]);
     }
 
     #[test]

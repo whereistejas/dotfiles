@@ -711,6 +711,8 @@ pub(crate) mod tests {
         Stop(Pane),
         /// A pane, and the pane it moves beside.
         Rehome(Pane, Option<Pane>),
+        /// A pane, the name it's labelled with, and its parent's pane.
+        Label(Pane, Name, Option<Pane>),
         Push(ActorId, DaemonLine),
     }
 
@@ -744,6 +746,7 @@ pub(crate) mod tests {
                     | Call::Launch(_)
                     | Call::Stop(_)
                     | Call::Rehome(..)
+                    | Call::Label(..)
                     | Call::Push(..) => None,
                 })
                 .collect()
@@ -761,16 +764,17 @@ pub(crate) mod tests {
                     | Call::Launch(_)
                     | Call::Stop(_)
                     | Call::Rehome(..)
+                    | Call::Label(..)
                     | Call::Push(..) => None,
                 })
                 .collect()
         }
 
-        /// The calls that change the world, without pushes.
+        /// The calls that change the world, without pushes and labels.
         fn effects(&self) -> Vec<Call> {
             self.calls
                 .iter()
-                .filter(|call| !matches!(call, Call::Push(..)))
+                .filter(|call| !matches!(call, Call::Push(..) | Call::Label(..)))
                 .cloned()
                 .collect()
         }
@@ -824,6 +828,11 @@ pub(crate) mod tests {
 
             self.calls.push(Call::Rehome(pane.clone(), near.cloned()));
             Ok(())
+        }
+
+        fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) {
+            self.calls
+                .push(Call::Label(pane.clone(), name.clone(), near.cloned()));
         }
 
         fn peek(&mut self, _: &SessionFile) -> Result<String, HostError> {
@@ -1899,6 +1908,7 @@ pub(crate) mod tests {
                 | Call::Launch(_)
                 | Call::Stop(_)
                 | Call::Rehome(..)
+                | Call::Label(..)
                 | Call::Push(..) => None,
             });
             assert_eq!(
@@ -1906,6 +1916,29 @@ pub(crate) mod tests {
                 (called, &name(called), told)
             );
         }
+    }
+
+    #[test]
+    fn only_a_pi_the_daemon_did_not_start_is_labelled_on_hello_as_a_root_by_its_registered_name() {
+        let mut daemon = new_daemon();
+        let first = stranger(&mut daemon, 1, "twin");
+        let second = stranger(&mut daemon, 2, "twin");
+        goblin(&mut daemon, &first, "goblin");
+
+        let labelled: Vec<&Call> = daemon
+            .host()
+            .calls
+            .iter()
+            .filter(|call| matches!(call, Call::Label(..)))
+            .collect();
+
+        assert_eq!(
+            labelled,
+            [
+                &Call::Label(pane(&first), name("twin"), None),
+                &Call::Label(pane(&second), name("twin-2"), None),
+            ]
+        );
     }
 
     #[test]
@@ -1951,6 +1984,7 @@ pub(crate) mod tests {
                 | Call::Launch(_)
                 | Call::Stop(_)
                 | Call::Rehome(..)
+                | Call::Label(..)
                 | Call::Push(..) => None,
             })
             .collect();
