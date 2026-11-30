@@ -405,7 +405,9 @@ impl<H: Host> Daemon<H> {
             pid,
         } = hello;
 
-        if !self.state.actors.contains_key(&id) {
+        if let Some(known) = self.state.actors.get_mut(&id) {
+            known.reattach(session, pane);
+        } else {
             let free = self.free_name(name);
             if let Some(renamed) = &free.renamed {
                 self.host.push(&id, DaemonLine::Renamed(renamed.clone()));
@@ -2243,6 +2245,27 @@ pub(crate) mod tests {
             pid: None,
         });
         id
+    }
+
+    #[test]
+    fn a_hello_from_a_new_pane_moves_a_known_actor_there() {
+        let mut daemon = new_daemon();
+        let id = stranger(&mut daemon, 1, "wanderer");
+        let moved: Pane = "rex:block:elsewhere".parse().expect("a Rex block");
+        let session = SessionFile::try_from(PathBuf::from("/sessions/moved.jsonl"))
+            .expect("an absolute .jsonl path");
+
+        daemon.connected(Hello {
+            actor: id,
+            name: name("wanderer"),
+            session: session.clone(),
+            cwd: PathBuf::from("/repo"),
+            pane: moved.clone(),
+            pid: None,
+        });
+
+        let actor = &daemon.state().actors[&id];
+        assert_eq!((actor.pane(), actor.session()), (&moved, &session));
     }
 
     #[test]

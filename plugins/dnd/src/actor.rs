@@ -318,6 +318,12 @@ impl Actor {
         self.status = Status::Starting;
     }
 
+    /// Its pi said hello again, perhaps from another pane or session file.
+    pub fn reattach(&mut self, session: SessionFile, pane: Pane) {
+        self.session = session;
+        self.pane = pane;
+    }
+
     /// Whether its pi is connected, so lines can be pushed to it.
     pub fn is_connected(&self) -> bool {
         match self.status {
