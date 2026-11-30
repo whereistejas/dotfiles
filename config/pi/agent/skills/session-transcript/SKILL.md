@@ -136,7 +136,7 @@ Session-shape markers are rendered as one-liners because they matter when
 reconstructing a session:
 
 ```markdown
-_[model: anthropic/claude-sonnet-5]_
+_[model: anthropic/claude-sonnet-5-5]_
 _[thinking level: high]_
 _[compaction: 224,547 tokens summarized]_
 _[branch summary: returned from an abandoned branch at e0ec8f55]_
