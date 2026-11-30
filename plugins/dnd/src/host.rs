@@ -9,13 +9,6 @@
 //! [`Terminals`](crate::terminal::Terminals) adapter, keeps jj workspaces with
 //! [`workspace::Workspaces`] and session files with [`session::Sessions`], and leaves pushed lines
 //! in an outbox for the socket loop to write.
-//!
-//! ```text
-//!   Daemon ──▶ Host ──▶ jj workspace add / forget        (Workspaces)
-//!                  ──▶ ~/.pi/agent/sessions/…/….jsonl     (Sessions)
-//!                  ──▶ a terminal running pi --session …  (Terminals)
-//!                  ──▶ the outbox the socket loop drains
-//! ```
 
 pub mod local;
 pub mod session;

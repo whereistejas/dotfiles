@@ -2,14 +2,8 @@
 //!
 //! [`Sessions`] writes a fresh session where pi files its own,
 //! `<root>/--<cwd>--/<timestamp>_<id>.jsonl`, and moves a fork pi wrote to its new folder by
-//! rewriting the cwd in its `Header`. `peek` renders the last few turns on a session's active
-//! branch.
-//!
-//! ```text
-//!   Context::Fresh ──▶ a new file holding only a Header
-//!   Context::Fork  ──▶ the same file, its Header's cwd rewritten
-//!   peek ──▶ leaf ──parentId──▶ … ──▶ root: the last TURNS user and assistant messages
-//! ```
+//! rewriting the cwd in its `Header`. `peek` walks a session's active branch from its leaf up
+//! through each entry's `parentId` and renders the last `TURNS` user and assistant messages.
 
 use std::collections::HashMap;
 use std::fs;

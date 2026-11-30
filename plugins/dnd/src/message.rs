@@ -11,12 +11,6 @@
 //!   has nobody to tell.
 //! - [`Envelope::notice`] tells an actor it was freed or adopted.
 //!
-//! ```text
-//!   Outgoing ──address──▶ Input | Request ──reply_to──▶ Reply { re }
-//!   settle ───report────▶ Report to the parent
-//!   death ────down──────▶ Down to the parent
-//! ```
-//!
 //! [`Tracked`] pairs an envelope with its [`Delivery`] state.
 
 use std::time::SystemTime;

@@ -2,12 +2,8 @@
 //!
 //! [`Terminals`] is the port the real [`Host`](crate::host::Host) launches and stops pis through;
 //! [`rex::RexTerminals`] is its first adapter. Each adapter writes its panes under its own name
-//! (`rex:…`) and refuses a pane another adapter wrote.
-//!
-//! ```text
-//!   Host ──▶ Terminals ──▶ rex window new … -- pi --session …
-//!                     └──▶ (nvim, …)
-//! ```
+//! (`rex:…`) and refuses a pane another adapter wrote. Another terminal, such as nvim, would be
+//! another adapter.
 
 pub mod rex;
 

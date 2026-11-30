@@ -5,11 +5,6 @@
 //! warm-up build in its own process group, so the actor doesn't wait minutes on a cold build.
 //! Removing a workspace stops that group, forgets the workspace (its edits stay in its commit) and
 //! deletes its folder.
-//!
-//! ```text
-//!   repo/            ── add ──▶ repo-<name>/   target/ cloned, warm-up running
-//!   repo-<name>/     ── remove ──▶ warm-up stopped, jj workspace forget, folder deleted
-//! ```
 
 use std::ffi::OsStr;
 use std::fs::{self, File};

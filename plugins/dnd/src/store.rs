@@ -3,12 +3,8 @@
 //! [`Store`] is the port; [`sqlite::SqliteStore`] is its first adapter. Every adapter passes the
 //! same contract, the tests below: it loads back exactly the state it last saved. What a restart
 //! means for that state is the daemon's business ([`Daemon::restart`](crate::daemon::Daemon)), not
-//! the store's.
-//!
-//! ```text
-//!   socket loop ──save after every line──▶ Store ──▶ SQLite, …
-//!   startup ◀──────────load──────────────┘
-//! ```
+//! the store's. The binary loads the state once at startup, and the socket loop saves it after
+//! every event it handles.
 
 pub mod sqlite;
 

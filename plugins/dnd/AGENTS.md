@@ -86,8 +86,11 @@ Borrowed from another project's `CLAUDE.md`, on top of the global Rust rules.
   path.
 - Re-export only at a crate boundary; otherwise import items from their defining module.
 - Derive `Default` for natural empty values rather than defining `NONE` constants.
-- A module's `//!` doc maps its collaborating types and changes with them, using intra-doc links
-  and a diagram where useful.
+- A module's `//!` doc tells a reader what the module is for and how its types work together,
+  with intra-doc links, and changes with them. Draw a diagram only for what prose can't show at a
+  glance: a path with an order (a message through the daemon), a tree (actors), a state machine
+  (`Status`). Don't draw what the prose already lists: if every arrow leaves the same box, it's a
+  list, so write the sentence instead.
 - A module with a folder lives in `<name>/mod.rs`; leaf modules use `<name>.rs`.
 - Order module declarations, the test module, then crate-boundary re-exports, separated by blank
   lines.
