@@ -20,3 +20,11 @@ Fix a wrong author or committer on everything above the local commit with:
 ```bash
 JJ_USER="Tejas Sanap" JJ_EMAIL=email@whereistejas.xyz jj metaedit --update-author --force-rewrite -r '<local-commit>..@'
 ```
+
+## Editing history
+
+Never check out an older commit in this folder (`jj edit`, `jj new <old>`). `~/.config`
+and `~/.pi` point here, so the live jj, Neovim and pi config turn into that commit's, and
+jj loses the signing key. The ignores for work files live only in the local commit, so a
+snapshot below it commits those files, tokens included. Rewrite older commits in a dnd
+workspace (a goblin spawned with `write: true`), with this folder's working copy empty.
