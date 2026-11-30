@@ -7,13 +7,14 @@ import type { ExtensionAPI, ExtensionContext, ThemeColor } from "@earendil-works
 import type { Component } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
-import { Connection, type Pushed } from "./connection.ts";
+import { Connection, type Pushed, userCommand } from "./connection.ts";
 import { forestLines, goblinStatus, type Row, type Tone } from "./forest.ts";
 import { forkSession } from "./fork.ts";
 import { actorName, paneOf } from "./hello.ts";
 import { Inbox, MESSAGE_TAG, NOTICE_TAG, REPORT_TAG } from "./inbox.ts";
 import { type Entry, lastAnswer, outcome, textOf } from "./outcome.ts";
 import { blockReason, type Runner, TEMP_ROOTS } from "./policy.ts";
+import { slashCommand } from "./slash.ts";
 import { summaryOf } from "./summary.ts";
 import { ACTIONS, describe, TOOL_NAME, toCommand } from "./tool.ts";
 import type { ActorId, Listed, Supervision } from "./wire.ts";
@@ -188,8 +189,19 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 	});
 
 	pi.registerCommand("dnd", {
-		description: "What each dnd actor is doing, your own tree first",
-		handler: async (_args, ctx) => {
+		description: "What each dnd actor is doing, your own tree first; `forget <name>` drops a dead one",
+		handler: async (args, ctx) => {
+			try {
+				const command = slashCommand(args);
+				if (command) {
+					ctx.ui.notify(`dnd: ${describe(await userCommand(SOCKET, command))}`, "info");
+					return;
+				}
+			} catch (error) {
+				ctx.ui.notify(`dnd: ${(error as Error).message}`, "warning");
+				return;
+			}
+
 			let actors: Listed[];
 			try {
 				actors = await listed();

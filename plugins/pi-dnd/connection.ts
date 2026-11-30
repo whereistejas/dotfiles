@@ -19,7 +19,21 @@ type Pending = { resolve: (response: Response) => void; reject: (error: Error) =
 
 /** Sends a command for the user on a connection of its own, as the daemon takes one, and resolves to its response. */
 export function userCommand(socket: string, command: UserCommand): Promise<Response> {
-	throw new Error(`todo: ${socket} ${JSON.stringify(command)}`);
+	return new Promise((resolve, reject) => {
+		const connection = net.createConnection(socket);
+		let buffer = "";
+		connection.on("connect", () => connection.write(`${JSON.stringify({ command })}\n`));
+		connection.on("data", (data) => {
+			buffer += data.toString();
+			const end = buffer.indexOf("\n");
+			if (end < 0) return;
+			resolve(JSON.parse(buffer.slice(0, end)) as Response);
+			connection.destroy();
+		});
+		// Only the first of these settles the promise: an error comes before its close, and the response before both.
+		connection.on("error", () => reject(new Error(`the dnd daemon isn't running: nothing listens on ${socket}`)));
+		connection.on("close", () => reject(new Error("the dnd daemon went away before it answered")));
+	});
 }
 
 /**

@@ -324,18 +324,36 @@ impl<H: Host> Daemon<H> {
                 Place::Borrowed(_) => {}
                 Place::Owned(workspace) => self.host.remove_workspace(workspace)?,
             }
-            self.state.actors.remove(&id);
-            self.pis.remove(&id);
-            self.state
-                .messages
-                .retain(|tracked| *tracked.envelope.to() != id);
+            self.unregister(&id);
         }
 
         Ok(Response::Done)
     }
 
+    /// Drops a dead actor and its goblins, and leaves the world alone: their panes, session files
+    /// and folders stay as they are. A live one among them refuses it.
     fn forget(&mut self, target: &Target) -> Result<Response, Refusal> {
-        todo!("{target:?}")
+        let id = self.resolve(target)?;
+        let mut forgotten = vec![id];
+        forgotten.extend(self.descendants(&id));
+        let live = forgotten
+            .iter()
+            .find(|id| !matches!(self.state.actors[id].status(), Status::Dead(_)));
+        if let Some(live) = live {
+            return Err(Refusal::Alive(*live));
+        }
+
+        forgotten.iter().for_each(|id| self.unregister(id));
+        Ok(Response::Done)
+    }
+
+    /// Drops the actor and the messages waiting for it.
+    fn unregister(&mut self, id: &ActorId) {
+        self.state.actors.remove(id);
+        self.pis.remove(id);
+        self.state
+            .messages
+            .retain(|tracked| tracked.envelope.to() != id);
     }
 }
 
@@ -666,7 +684,7 @@ pub enum Refusal {
     NotAncestor,
     /// Adopt and send need a live actor; resume it first.
     Dead(ActorId),
-    /// Resume needs a dead actor.
+    /// Resume needs a dead actor, and forget needs the actor and its goblins dead.
     Alive(ActorId),
     /// An actor can't adopt itself or one of its ancestors.
     Cycle,
