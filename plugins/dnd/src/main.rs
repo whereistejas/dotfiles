@@ -2,6 +2,7 @@
 
 use std::env;
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -39,7 +40,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let saved = store.load()?;
     let rex = env::var_os("DND_REX").map_or_else(|| PathBuf::from("rex"), PathBuf::from);
     let host = LocalHost::new(
-        RexTerminals::new(rex, socket.clone()),
+        RexTerminals::new(rex, launch_env(&socket, |name| env::var_os(name))),
         Workspaces::new(WARM_UP),
         Sessions::new(home.join(".pi/agent/sessions")),
     );
@@ -51,6 +52,18 @@ fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The variables a launched pi gets from the daemon's own environment, as Rex gives a pane the Rex
+/// server's: a TLS proxy's certificate, without which pi can't reach its API.
+const PASSED: [&str; 1] = ["NODE_EXTRA_CA_CERTS"];
+
+/// The environment of a launched pi: the daemon's socket, then each of [`PASSED`] that `var` has.
+fn launch_env(
+    _socket: &Path,
+    _var: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(OsString, OsString)> {
+    todo!()
+}
+
 /// Binds the socket, removing a stale one that nothing answers on.
 fn bind(socket: &Path) -> Result<UnixListener, Box<dyn Error>> {
     match UnixStream::connect(socket) {
@@ -59,4 +72,43 @@ fn bind(socket: &Path) -> Result<UnixListener, Box<dyn Error>> {
         Err(_) => fs::remove_file(socket)?,
     }
     Ok(UnixListener::bind(socket)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    use super::launch_env;
+
+    #[test]
+    fn a_launched_pi_gets_the_socket_then_each_passed_variable_the_daemon_has() {
+        let cases = [
+            (
+                "set",
+                Some("/ca.pem"),
+                vec![("NODE_EXTRA_CA_CERTS", "/ca.pem")],
+            ),
+            ("unset", None, vec![]),
+        ];
+
+        for (case, certificates, passed) in cases {
+            let var = |name: &str| {
+                (name == "NODE_EXTRA_CA_CERTS")
+                    .then_some(certificates)
+                    .flatten()
+                    .map(OsString::from)
+            };
+            let expected: Vec<(OsString, OsString)> = [("DND_SOCKET", "/s/dnd.sock")]
+                .into_iter()
+                .chain(passed)
+                .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+                .collect();
+
+            assert_eq!(
+                (case, launch_env(Path::new("/s/dnd.sock"), var)),
+                (case, expected)
+            );
+        }
+    }
 }

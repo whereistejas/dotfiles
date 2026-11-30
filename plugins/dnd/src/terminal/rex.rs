@@ -16,13 +16,14 @@
 //! ```
 //!
 //! pi runs directly (`--shell=none`), so its pane closes when it exits, and Rex's own session
-//! resume brings it back after Rex restarts. Rex has no flag for the environment, so pi runs under
-//! `env DND_SOCKET=<socket>`, and connects to the daemon that launched it. Commands name a block's session by the block's full
+//! resume brings it back after Rex restarts. Rex has no flag for the environment and gives a pane
+//! the Rex server's own, so pi runs under `env` with the variables the daemon passes on: its socket,
+//! so pi connects to the daemon that launched it, and the settings pi needs to reach its API. Commands name a block's session by the block's full
 //! id (`-s <block>`), so they reach blocks in any session.
 
 use std::ffi::OsString;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use serde::Deserialize;
@@ -39,25 +40,25 @@ const ADAPTER: &str = "rex";
 pub struct RexTerminals {
     /// The `rex` binary.
     rex: PathBuf,
-    /// The daemon's socket, which every pi it launches connects to.
-    socket: PathBuf,
+    /// The variables set for every pi it launches, in order.
+    env: Vec<(OsString, OsString)>,
 }
 
 impl RexTerminals {
-    pub fn new(rex: PathBuf, socket: PathBuf) -> Self {
-        Self { rex, socket }
+    pub fn new(rex: PathBuf, env: Vec<(OsString, OsString)>) -> Self {
+        Self { rex, env }
     }
 }
 
 impl Terminals for RexTerminals {
     fn launch(&mut self, launch: &Launch) -> Result<Pane, HostError> {
         if let Some(near) = launch.near.as_ref().and_then(|near| block(near).ok()) {
-            return launched(&self.rex(run_args(launch, near, &self.socket))?);
+            return launched(&self.rex(run_args(launch, near, &self.env))?);
         }
 
         let session = self.new_session(&launch.name)?;
         let made = self
-            .rex(run_args(launch, &session, &self.socket))
+            .rex(run_args(launch, &session, &self.env))
             .map_err(HostError::from)
             .and_then(|stdout| launched(&stdout));
         if made.is_err() {
@@ -188,7 +189,7 @@ struct Placed {
 
 /// The arguments to `rex` that launch pi in a new window of `session`, which a block's full id
 /// names too, with the window labelled for the actor's role.
-fn run_args(launch: &Launch, session: &str, socket: &Path) -> Vec<OsString> {
+fn run_args(launch: &Launch, session: &str, env: &[(OsString, OsString)]) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["window", "new"].map(OsString::from).into();
     args.push(OsString::from(tab_label(
         &launch.name,
@@ -199,9 +200,8 @@ fn run_args(launch: &Launch, session: &str, socket: &Path) -> Vec<OsString> {
     args.extend(["-s", session].map(OsString::from));
 
     args.extend(["--", "env"].map(OsString::from));
-    let mut socket_var = OsString::from("DND_SOCKET=");
-    socket_var.push(socket);
-    args.push(socket_var);
+    let _ = env;
+    todo!("write the environment");
     args.extend(["pi", "--session"].map(OsString::from));
     args.push(PathBuf::from(launch.session.clone()).into_os_string());
 
@@ -358,7 +358,7 @@ fn block(pane: &Pane) -> Result<&str, HostError> {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use uuid::Uuid;
 
@@ -397,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_runs_pi_on_its_session_and_the_daemons_socket_in_a_background_labelled_window() {
+    fn a_launch_runs_pi_on_its_session_and_environment_in_a_background_labelled_window() {
         let window = |label: &str| {
             [
                 "window",
@@ -412,18 +412,16 @@ mod tests {
             ]
             .map(str::to_owned)
         };
-        let pi = [
-            "--",
-            "env",
-            "DND_SOCKET=/state/dnd.sock",
-            "pi",
-            "--session",
-            "/sessions/g.jsonl",
+        let socket = [("DND_SOCKET", "/state/dnd.sock")];
+        let certificates = [
+            ("DND_SOCKET", "/state/dnd.sock"),
+            ("NODE_EXTRA_CA_CERTS", "/ca.pem"),
         ];
+        let pi = ["pi", "--session", "/sessions/g.jsonl"];
         let near = || Some(pane(&format!("rex:{BLOCK}")));
-        let line = |window: [String; 9], session: &str, tail: &[&str]| {
+        let line = |window: [String; 9], session: &str, env: &[&str], tail: &[&str]| {
             let window: Vec<&str> = window.iter().map(String::as_str).collect();
-            args(&[&window[..], &[session], &pi[..], tail].concat())
+            args(&[&window[..], &[session, "--", "env"], env, &pi[..], tail].concat())
         };
 
         let cases = [
@@ -431,29 +429,58 @@ mod tests {
                 "a root in its own session",
                 launch(None, None),
                 SESSION,
-                line(window("⚫ goblin"), SESSION, &[]),
+                &socket[..],
+                line(
+                    window("⚫ goblin"),
+                    SESSION,
+                    &["DND_SOCKET=/state/dnd.sock"],
+                    &[],
+                ),
             ),
             (
                 "a goblin in the session of its parent's block",
                 launch(None, near()),
                 BLOCK,
-                line(window("🔴 goblin"), BLOCK, &[]),
+                &socket[..],
+                line(
+                    window("🔴 goblin"),
+                    BLOCK,
+                    &["DND_SOCKET=/state/dnd.sock"],
+                    &[],
+                ),
             ),
             (
                 "a model",
                 launch(Some("anthropic/claude-opus:high"), None),
                 SESSION,
+                &socket[..],
                 line(
                     window("⚫ goblin"),
                     SESSION,
+                    &["DND_SOCKET=/state/dnd.sock"],
                     &["--model", "anthropic/claude-opus:high"],
+                ),
+            ),
+            (
+                "variables passed on, in order",
+                launch(None, None),
+                SESSION,
+                &certificates[..],
+                line(
+                    window("⚫ goblin"),
+                    SESSION,
+                    &["DND_SOCKET=/state/dnd.sock", "NODE_EXTRA_CA_CERTS=/ca.pem"],
+                    &[],
                 ),
             ),
         ];
 
-        for (case, launch, session, expected) in cases {
-            let socket = Path::new("/state/dnd.sock");
-            assert_eq!((case, run_args(&launch, session, socket)), (case, expected));
+        for (case, launch, session, env, expected) in cases {
+            let env: Vec<(OsString, OsString)> = env
+                .iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+                .collect();
+            assert_eq!((case, run_args(&launch, session, &env)), (case, expected));
         }
     }
 
