@@ -3,8 +3,8 @@
 //! [`Workspaces`] adds a sibling `<repo>-<name>` on the source's working-copy commit. In a Rust
 //! repo it clones the source's `target/` (APFS clonefile: instant, no extra disk) and starts a
 //! warm-up build in its own process group, so the actor doesn't wait minutes on a cold build.
-//! Removing a workspace stops that group, forgets the workspace (its edits stay in its commit) and
-//! deletes its folder.
+//! Removing a workspace stops that group, updates the workspace if it went stale, forgets it (its
+//! edits stay in its commit) and deletes its folder.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -71,7 +71,13 @@ impl Workspaces {
         let listed = run(
             "jj",
             &dir,
-            ["workspace", "list", "-T", r#"name ++ "\t" ++ root ++ "\n""#],
+            [
+                "workspace",
+                "list",
+                "--ignore-working-copy",
+                "-T",
+                r#"name ++ "\t" ++ root ++ "\n""#,
+            ],
         )?;
         let name = listed
             .lines()
@@ -87,7 +93,10 @@ impl Workspaces {
         }
 
         stop_warm_up(&dir)?;
-        // Forgetting from inside the workspace snapshots its last edits into its commit first.
+        // A workspace whose commits another workspace rewrote is stale, and jj refuses to snapshot
+        // it until it's updated. Forgetting from inside it then snapshots its last edits into its
+        // commit first.
+        run("jj", &dir, ["workspace", "update-stale"])?;
         run("jj", &dir, ["workspace", "forget", name])?;
         fs::remove_dir_all(&dir).map_err(|error| HostError::io(&dir, error))
     }

@@ -7,7 +7,8 @@
 # A new workspace has an empty target/, so a Rust build there starts cold and takes minutes.
 # `add` clones the source workspace's target/ (APFS clonefile: instant, no extra disk; cargo
 # rebuilds only the workspace's own crates) and warms it in the background. `remove` stops
-# that build, forgets the workspace (snapshotting its edits into its commit) and deletes it.
+# that build, updates the workspace if it went stale, forgets it (snapshotting its edits into
+# its commit) and deletes it.
 set -euo pipefail
 
 warm_cmd='cargo clippy --workspace --all-targets --locked && cargo test --workspace --no-run --locked'
@@ -53,11 +54,13 @@ stop_warmup() {
 remove() {
 	local dir name
 	dir=$(cd "$1" && pwd -P)
-	name=$(jj -R "$dir" workspace list -T 'name ++ "\t" ++ root ++ "\n"' | awk -F'\t' -v dir="$dir" '$2 == dir { print $1 }')
+	name=$(jj -R "$dir" workspace list --ignore-working-copy -T 'name ++ "\t" ++ root ++ "\n"' | awk -F'\t' -v dir="$dir" '$2 == dir { print $1 }')
 	[ -n "$name" ] || die "$dir is not a jj workspace root"
 	[ "$name" != default ] || die "refusing to remove the default workspace"
 
 	stop_warmup "$dir"
+	# A workspace whose commits another workspace rewrote is stale, and jj won't snapshot it until it's updated.
+	jj -R "$dir" workspace update-stale
 	jj -R "$dir" workspace forget "$name"
 	rm -rf "$dir"
 }
