@@ -94,7 +94,7 @@ echo "$PI_SESSION_FILE"   # .../sessions/<escaped-cwd>/<timestamp>_<id>.jsonl
 
 For a **past** session, use the `session-transcript` skill and its
 `pi-transcript` CLI (`find` to locate a session, `read` to reconstruct
-it). As a last-resort fallback, session ids are also the UUID after the
+it). It isn't on PATH: run it with `cargo run` as that skill shows. As a last-resort fallback, session ids are also the UUID after the
 underscore in transcript filenames under
 `~/.pi/agent/sessions/<escaped-cwd>/<timestamp>_<session-id>.jsonl`
 — match by cwd and recency.
