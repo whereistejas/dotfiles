@@ -1,10 +1,6 @@
 /**
  * Minimal footer: replaces the built-in footer with a single line
- *   <repo-name> • <work-item> • <jj change | git commit> • <session>  …  <statuses> ↑in ↓out
- * Work item is the first entry of the Obsidian daily note's "tags" property
- * (work item tags, most recent first — see the `worklog` skill's `tags`
- * invariant). The CLI strips the leading "#", so it is re-added for display.
- * Shows "no work item" when not set.
+ *   <repo-name> • <jj change | git commit> • <session>  …  <statuses> ↑in ↓out
  * Statuses are other extensions' `setStatus` texts, ordered by key.
  * Hides model id, thinking level, cost, and context %.
  *
@@ -107,32 +103,6 @@ async function getRevInfo(cwd: string): Promise<string | undefined> {
 	return undefined;
 }
 
-async function getCurrentWorkItem(): Promise<string | undefined> {
-	try {
-		// Use daily:path to get the actual daily note path, handles creation/template
-		const pathResult = await exec("obsidian", ["vault=notes", "daily:path"], { timeout: 500 });
-		const dailyPath = pathResult.stdout.trim();
-		if (!dailyPath) return undefined;
-
-		// Read the property from the daily note
-		const result = await exec(
-			"obsidian",
-			["vault=notes", "property:read", "name=tags", `path=${dailyPath}`],
-			{ timeout: 1000 },
-		);
-		// Obsidian CLI writes errors to stdout, not stderr, so check for error messages
-		const value = result.stdout.trim();
-		if (!value || value.startsWith("Error:")) return undefined;
-		// One tag per line, in frontmatter order — the first is the current work item.
-		const current = value.split("\n")[0].trim();
-		if (!current) return undefined;
-		return `#${current}`;
-	} catch {
-		// Daily note may not exist yet, or Obsidian not running
-		return undefined;
-	}
-}
-
 function createWatchers(info: RepoInfo, onChange: () => void): FSWatcher[] {
 	const watchers: FSWatcher[] = [];
 	const safe = (path: string, opts: Parameters<typeof watch>[1] = {}) => {
@@ -150,27 +120,15 @@ function createWatchers(info: RepoInfo, onChange: () => void): FSWatcher[] {
 
 export default function (pi: ExtensionAPI) {
 	let revInfo: string | undefined;
-	let workItem: string | undefined;
 	let repoName: string | undefined;
 	let requestRender: (() => void) | undefined;
 	let watchers: FSWatcher[] = [];
 	let debounceTimer: NodeJS.Timeout | undefined;
 
 	const refresh = async (cwd: string) => {
-		const [nextRev, nextWork] = await Promise.all([
-			getRevInfo(cwd),
-			getCurrentWorkItem(),
-		]);
-		let changed = false;
+		const nextRev = await getRevInfo(cwd);
 		if (nextRev !== revInfo) {
 			revInfo = nextRev;
-			changed = true;
-		}
-		if (nextWork !== workItem) {
-			workItem = nextWork;
-			changed = true;
-		}
-		if (changed) {
 			requestRender?.();
 		}
 	};
@@ -196,8 +154,7 @@ export default function (pi: ExtensionAPI) {
 			return {
 				invalidate() {},
 				render(width: number): string[] {
-					const workItemText = workItem ?? "no work item";
-					let leftText = `${repoName ?? basename(ctx.cwd)} • ${workItemText}`;
+					let leftText = repoName ?? basename(ctx.cwd);
 					if (revInfo) leftText = `${leftText} • ${revInfo}`;
 					const sessionName = pi.getSessionName?.();
 					if (sessionName) leftText = `${leftText} • ${sessionName}`;
