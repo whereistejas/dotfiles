@@ -25,6 +25,7 @@ use crate::actor::{
     Actor, ActorId, Author, CannotFree, Caps, Exit, Name, Pane, Place, Status, Supervision,
 };
 use crate::command::{ActorCommand, Folder, Spawn, Target, UserCommand};
+use crate::host::process::Pid;
 use crate::host::{Host, HostError, Launch};
 use crate::message::{Body, Delivery, Envelope, MessageId, Notice, Outcome, Outgoing, Tracked};
 use crate::wire::{DaemonLine, Hello, Listed, Response};
@@ -32,6 +33,9 @@ use crate::wire::{DaemonLine, Hello, Listed, Response};
 pub struct Daemon<H> {
     host: H,
     state: State,
+    /// The process of each connected pi that said it, to find what runs under it. The store
+    /// doesn't keep it: a pi says it again on every hello.
+    pis: BTreeMap<ActorId, Pid>,
 }
 
 /// The actors and the messages the daemon tracks: everything a [`Store`](crate::store::Store)
@@ -67,6 +71,7 @@ impl<H: Host> Daemon<H> {
         Self {
             host,
             state: State::default(),
+            pis: BTreeMap::new(),
         }
     }
 
@@ -74,7 +79,11 @@ impl<H: Host> Daemon<H> {
     /// to say hello again; a message its pi hadn't taken goes out again on that hello.
     pub fn restart(host: H, mut state: State) -> Self {
         state.actors.values_mut().for_each(Actor::await_hello);
-        Self { host, state }
+        Self {
+            host,
+            state,
+            pis: BTreeMap::new(),
+        }
     }
 
     pub fn state(&self) -> &State {
@@ -138,13 +147,16 @@ impl<H: Host> Daemon<H> {
 
 impl<H: Host> Daemon<H> {
     fn list(&mut self) -> Response {
+        let running = self.host.processes();
         Response::Actors(
             self.state
                 .actors
                 .values()
                 .map(|actor| Listed {
                     actor: actor.clone(),
-                    processes: 0,
+                    processes: running
+                        .of(actor.id(), self.pis.get(actor.id()).copied())
+                        .len(),
                 })
                 .collect(),
         )
@@ -296,12 +308,14 @@ impl<H: Host> Daemon<H> {
         Ok(Response::Done)
     }
 
-    /// Closes the actor's goblins deepest first, then the actor.
+    /// Closes the actor's goblins deepest first, then the actor. Each one's processes end
+    /// before its pi does, while they still run under it.
     fn close(&mut self, id: &ActorId) -> Result<Response, Refusal> {
         let mut doomed = self.descendants(id);
         doomed.push(*id);
 
         for id in doomed {
+            self.host.kill(&id, self.pis.get(&id).copied());
             let actor = &self.state.actors[&id];
             self.host.stop(actor.pane())?;
             match actor.place() {
@@ -309,6 +323,7 @@ impl<H: Host> Daemon<H> {
                 Place::Owned(workspace) => self.host.remove_workspace(workspace)?,
             }
             self.state.actors.remove(&id);
+            self.pis.remove(&id);
             self.state
                 .messages
                 .retain(|tracked| *tracked.envelope.to() != id);
@@ -327,7 +342,7 @@ impl<H: Host> Daemon<H> {
             session,
             cwd,
             pane,
-            pid: _,
+            pid,
         } = hello;
 
         if !self.state.actors.contains_key(&id) {
@@ -346,6 +361,10 @@ impl<H: Host> Daemon<H> {
             self.state.actors.insert(id, actor);
         }
         self.actor_mut(&id).connect();
+        match pid {
+            Some(pid) => self.pis.insert(id, pid),
+            None => self.pis.remove(&id),
+        };
 
         let actor = &self.state.actors[&id];
         let near = self.near(actor.supervision());
@@ -423,6 +442,7 @@ impl<H: Host> Daemon<H> {
             return;
         };
         dead.die(exit.clone());
+        self.pis.remove(actor);
 
         let id = self.host.message_id();
         if let Some(down) = Envelope::down(id, &self.state.actors[actor], exit, self.host.now()) {

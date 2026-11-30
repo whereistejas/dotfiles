@@ -56,7 +56,12 @@ impl Snapshot {
     /// Parses `ps`'s lines, leaving out the process `own` and its children, so the daemon never
     /// finds itself, or its own `ps`, when it inherited an actor's id.
     pub fn parse(ps: &str, own: Pid) -> Self {
-        todo!("{ps} {own}")
+        let processes = ps
+            .lines()
+            .filter_map(Process::parse)
+            .filter(|process| process.pid != own && process.parent != own)
+            .collect();
+        Self { processes }
     }
 }
 
@@ -64,9 +69,54 @@ impl Snapshot {
     /// The processes the actor's pi started: those carrying its id, and everything under them or
     /// under `pi`, its pi's process, which itself isn't one of them.
     pub fn of(&self, actor: &ActorId, pi: Option<Pid>) -> BTreeSet<Pid> {
-        todo!("{actor} {pi:?}")
+        let mut found: BTreeSet<Pid> = self
+            .processes
+            .iter()
+            .filter(|process| process.actors.contains(actor))
+            .map(|process| process.pid)
+            .collect();
+
+        let mut parents: Vec<Pid> = found.iter().copied().chain(pi).collect();
+        while let Some(parent) = parents.pop() {
+            for child in self
+                .processes
+                .iter()
+                .filter(|process| process.parent == parent)
+            {
+                if found.insert(child.pid) {
+                    parents.push(child.pid);
+                }
+            }
+        }
+
+        if let Some(pi) = pi {
+            found.remove(&pi);
+        }
+        found
     }
 }
+
+impl Process {
+    /// One line of `ps`: the pid, the parent's pid, then the command and its environment.
+    fn parse(line: &str) -> Option<Self> {
+        let mut words = line.split_whitespace();
+        let pid = words.next()?.parse().ok().map(Pid)?;
+        let parent = words.next()?.parse().ok().map(Pid)?;
+        let actors = words
+            .filter_map(|word| word.strip_prefix(MARK))
+            .filter_map(|id| id.parse().ok())
+            .collect();
+
+        Some(Self {
+            pid,
+            parent,
+            actors,
+        })
+    }
+}
+
+/// The start of the word in a process's environment that names the actor it runs for.
+const MARK: &str = "DND_ACTOR=";
 
 /// Finds and ends actors' processes on this machine.
 pub struct Processes {
@@ -83,19 +133,70 @@ impl Default for Processes {
 
 impl Processes {
     pub(super) fn snapshot(&self) -> Result<Snapshot, HostError> {
-        todo!()
+        let output = Command::new("ps")
+            .args(["-axww", "-E", "-o", "pid=,ppid=,command="])
+            .output()
+            .map_err(|error| HostError(format!("ps didn't run: {error}")))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            return Err(HostError(format!("ps failed: {}", said.trim())));
+        }
+
+        Ok(Snapshot::parse(
+            &String::from_utf8_lossy(&output.stdout),
+            self.own,
+        ))
     }
 
     /// Sends the actor's processes SIGTERM, then SIGKILL to those still there after [`GRACE`].
     /// Each signal goes only to the processes a fresh snapshot still finds, so a pid reused by
     /// another process is left alone.
     pub(super) fn kill(&self, actor: &ActorId, pi: Option<Pid>) -> Result<(), HostError> {
-        todo!("{actor} {pi:?}")
+        let doomed = self.snapshot()?.of(actor, pi);
+        if doomed.is_empty() {
+            return Ok(());
+        }
+        let termed = signal("TERM", &doomed);
+
+        let deadline = Instant::now() + GRACE;
+        loop {
+            thread::sleep(POLL);
+            let left: BTreeSet<Pid> = self
+                .snapshot()?
+                .of(actor, pi)
+                .intersection(&doomed)
+                .copied()
+                .collect();
+            if left.is_empty() {
+                return termed;
+            }
+            if Instant::now() >= deadline {
+                return termed.and(signal("KILL", &left));
+            }
+        }
     }
+}
+
+/// Sends the signal to each process. `kill` still signals the rest when one is already gone.
+fn signal(signal: &str, pids: &BTreeSet<Pid>) -> Result<(), HostError> {
+    let output = Command::new("kill")
+        .arg(format!("-{signal}"))
+        .arg("--")
+        .args(pids.iter().map(Pid::to_string))
+        .stdout(Stdio::null())
+        .output()
+        .map_err(|error| HostError(format!("kill didn't run: {error}")))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(HostError(format!("kill -{signal} failed: {}", said.trim())));
+    }
+    Ok(())
 }
 
 /// How long a kill waits for the processes to end on SIGTERM.
 const GRACE: Duration = Duration::from_secs(3);
+/// How often a kill looks again whether they have.
+const POLL: Duration = Duration::from_millis(100);
 
 #[cfg(test)]
 mod tests {
@@ -141,10 +242,20 @@ mod tests {
         let snapshot = Snapshot::parse(&ps(), Pid::from(900));
 
         let cases = [
-            ("with its pi", id(1), Some(Pid::from(100)), pids(&[101, 102, 103, 200, 301])),
+            (
+                "with its pi",
+                id(1),
+                Some(Pid::from(100)),
+                pids(&[101, 102, 103, 200, 301]),
+            ),
             ("without its pi", id(1), None, pids(&[102, 103, 200, 301])),
             ("another actor", id(2), None, pids(&[300, 301])),
-            ("an actor with none", id(3), Some(Pid::from(4242)), pids(&[])),
+            (
+                "an actor with none",
+                id(3),
+                Some(Pid::from(4242)),
+                pids(&[]),
+            ),
         ];
 
         for (case, actor, pi, expected) in cases {
@@ -176,18 +287,26 @@ mod tests {
             .of(&id(1), Some(pid))
             .is_empty()
         {
-            assert!(started.elapsed() < Duration::from_secs(5), "sleep never started");
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "sleep never started"
+            );
             thread::sleep(Duration::from_millis(50));
         }
 
-        processes.kill(&id(1), Some(pid)).expect("the kill goes through");
+        processes
+            .kill(&id(1), Some(pid))
+            .expect("the kill goes through");
 
         let ended = Instant::now();
         let exit = loop {
             if let Some(exit) = pi.try_wait().expect("sh can be waited on") {
                 break exit;
             }
-            assert!(ended.elapsed() < Duration::from_secs(5), "sh still waits on sleep");
+            assert!(
+                ended.elapsed() < Duration::from_secs(5),
+                "sh still waits on sleep"
+            );
             thread::sleep(Duration::from_millis(50));
         };
         assert_eq!(exit.signal(), None, "sh was signalled itself");
