@@ -7,7 +7,7 @@ Configuration files for macOS, managed with [Jujutsu](https://martinvonz.github.
 ### Terminal & Shell
 
 - Rex — terminal emulator, which pi sessions and dnd goblins run in (`config/rex/init.lua`)
-- Bash — shell (vi mode, readline customizations in `inputrc`)
+- Bash — shell (readline settings in `inputrc`)
 - [Berkeley Mono](https://berkeleygraphics.com/typefaces/berkeley-mono/) — terminal font
 
 ### Window Management
@@ -27,6 +27,7 @@ Configuration files for macOS, managed with [Jujutsu](https://martinvonz.github.
 ### Editor
 
 - [Neovim](https://neovim.io/) — primary editor (single `init.lua`, uses built-in `vim.pack`)
+- [Neovide](https://neovide.dev/) — Neovim GUI
 
 ### CLI Tools
 
@@ -83,6 +84,7 @@ The Neovim config expects these external tools to be installed:
 | Markdown | `marksman` | `brew install marksman` |
 | Rust | `rust-analyzer` | `rustup component add rust-analyzer` |
 | Zig | `zls` | `brew install zls` |
+| Avro | `avro-lsp` | on `PATH` (`config/nvim/lsp/avro_ls.lua`) |
 
 ### External Tools
 
@@ -98,5 +100,8 @@ Managed via `vim.pack` (Neovim's built-in package manager):
 - nvim-lspconfig (completion via Neovim's built-in LSP client)
 - mini.diff, gitsigns.nvim (inline line blame only)
 - render-markdown.nvim
+- trouble.nvim, edgy.nvim (symbols and files sidebar)
 - vim-surround, vim-fetch, goyo.vim, which-key.nvim
-- kanagawa.nvim
+- catppuccin
+
+jumanji.nvim, the jj UI, loads from `plugins/` instead.
