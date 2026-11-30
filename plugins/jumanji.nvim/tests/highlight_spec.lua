@@ -48,14 +48,14 @@ h.test("an expanded commit's message and file paths are fainter than Normal", fu
 	h.wait_for(nvim, [[return vim.api.nvim_buf_line_count(...) > 3]], { buf })
 	h.lua(nvim, [[vim.fn.search("first") require("jumanji").expand()]])
 
-	local marks = h.lua(nvim, [[
+	local marks = h.wait_for(nvim, [[
 		local out = {}
 		local ns = vim.api.nvim_get_namespaces()["jumanji"]
 		for _, m in ipairs(vim.api.nvim_buf_get_extmarks(..., ns, 0, -1, { details = true })) do
 			local text = vim.api.nvim_buf_get_text(..., m[2], m[3], m[2], m[4].end_col, {})[1]
 			out[text] = m[4].hl_group
 		end
-		return out
+		return out["file"] and out
 	]], { buf })
 	h.eq("JumanjiDetail", marks["body"])
 	h.eq("JumanjiDetail", marks["file"])

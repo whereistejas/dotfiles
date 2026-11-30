@@ -22,4 +22,8 @@ hit-enter prompt blocks it and fails the test instead of passing unnoticed.
 - `status.get` runs on every statusline redraw. It only reads the cache; jj is read
   in the background, and again after every jj operation in the repo (`watch.lua`).
   Keep that split.
+- jj runs in the background (an `on_done` callback) for logs, previews and log
+  actions, so nvim never waits on it. Only the picker, `:J` completion and
+  annotate still wait. `tests/perf_spec.lua` holds this with a fake jj that
+  takes a second.
 - Tabs, LuaLS annotations on public functions.

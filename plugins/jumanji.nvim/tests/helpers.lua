@@ -114,6 +114,28 @@ M.lua = function(nvim, code, args)
 	return out
 end
 
+---Run Lua in the nvim; returns how long it took, in milliseconds, then its result
+---@param nvim jumanji.test.Nvim
+---@param code string
+---@param args? any[]
+---@return number ms, any
+M.timed = function(nvim, code, args)
+	local start = vim.uv.hrtime()
+	local out = M.lua(nvim, code, args)
+	return (vim.uv.hrtime() - start) / 1e6, out
+end
+
+---From now on, every jj the nvim runs takes a second longer
+---@param nvim jumanji.test.Nvim
+M.slow_jj = function(nvim)
+	local bin = vim.fs.joinpath(state.dir, "slow-bin")
+	vim.fn.mkdir(bin, "p")
+	local shim = vim.fs.joinpath(bin, "jj")
+	vim.fn.writefile({ "#!/bin/sh", "sleep 1", "exec " .. vim.fn.shellescape(vim.fn.exepath("jj")) .. ' "$@"' }, shim)
+	vim.uv.fs_chmod(shim, tonumber("755", 8))
+	M.lua(nvim, [[vim.env.PATH = ... .. ":" .. vim.env.PATH]], { bin })
+end
+
 ---Wait until Lua run in the nvim returns a truthy value, failing if the nvim
 ---blocks on a prompt meanwhile
 ---@param nvim jumanji.test.Nvim

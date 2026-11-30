@@ -18,29 +18,39 @@ function M.parse_url(name)
 	return name:match("^jumanji://(/.-)//([^/]+)/(.+)$")
 end
 
---- BufReadCmd handler: fill the buffer with the file's content at the revision.
+-- Whether the buffer still exists and still shows `name`, once jj answers.
+local function still(buf, name)
+	return vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_name(buf) == name
+end
+
+--- BufReadCmd handler: fill the buffer with the file's content at the
+--- revision, once jj has read it in the background.
 ---@param buf integer
 function M.read(buf)
-	local root, rev, path = M.parse_url(vim.api.nvim_buf_get_name(buf))
+	local name = vim.api.nvim_buf_get_name(buf)
+	local root, rev, path = M.parse_url(name)
 	if not root then return end
 
-	local obj = jj.file_show(root, rev, path)
-
-	-- A path missing at the revision (added or deleted file) reads as empty.
-	local text = obj.stdout or ""
-	if obj.code ~= 0 and not (obj.stderr or ""):find("No such path", 1, true) then
-		vim.notify("jumanji: " .. vim.trim(obj.stderr or ""), vim.log.levels.ERROR)
-	end
-
-	local lines = vim.split(text, "\n", { plain = true })
-	if lines[#lines] == "" then table.remove(lines) end
-
-	vim.bo[buf].modifiable = true
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 	vim.bo[buf].buftype = "nofile"
 	vim.bo[buf].bufhidden = "wipe"
 	vim.bo[buf].modifiable = false
-	vim.bo[buf].filetype = vim.filetype.match({ filename = path, buf = buf }) or ""
+
+	jj.file_show(root, rev, path, function(obj)
+		if not still(buf, name) then return end
+
+		-- A path missing at the revision (added or deleted file) reads as empty.
+		if obj.code ~= 0 and not (obj.stderr or ""):find("No such path", 1, true) then
+			vim.notify("jumanji: " .. vim.trim(obj.stderr or ""), vim.log.levels.ERROR)
+		end
+
+		local lines = vim.split(obj.stdout or "", "\n", { plain = true })
+		if lines[#lines] == "" then table.remove(lines) end
+
+		vim.bo[buf].modifiable = true
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+		vim.bo[buf].modifiable = false
+		vim.bo[buf].filetype = vim.filetype.match({ filename = path, buf = buf }) or ""
+	end)
 end
 
 -- A commit's whole change lives at jumanji://show<root>//<commit_id>.
@@ -63,22 +73,26 @@ local function render(buf, text)
 	vim.bo[buf].modifiable = false
 end
 
---- BufReadCmd handler for a commit's whole change.
+--- BufReadCmd handler for a commit's whole change, filled in once jj has
+--- read it in the background.
 ---@param buf integer
 function M.read_show(buf)
-	local root, rev = vim.api.nvim_buf_get_name(buf):match("^jumanji://show(/.-)//(.+)$")
+	local name = vim.api.nvim_buf_get_name(buf)
+	local root, rev = name:match("^jumanji://show(/.-)//(.+)$")
 	if not root then return end
 
 	vim.bo[buf].buftype = "nofile"
 	vim.bo[buf].bufhidden = "wipe"
 	vim.bo[buf].swapfile = false
 
-	local text, err = jj.show_git(root, rev)
-	if not text then
-		vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
-		return
-	end
-	render(buf, text)
+	jj.show_git(root, rev, function(text, err)
+		if not still(buf, name) then return end
+		if not text then
+			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
+			return
+		end
+		render(buf, text)
+	end)
 end
 
 --- Open a commit's whole change, every file in one buffer, in a split.

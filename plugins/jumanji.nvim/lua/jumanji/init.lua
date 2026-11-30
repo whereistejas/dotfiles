@@ -199,22 +199,24 @@ local function commit_at(buf, lnum)
 	return item and item.commit
 end
 
--- Fetch the file lists of the given commits that aren't cached yet. Lists are
--- keyed by commit id, which changes whenever a commit is rewritten, so they
--- never go stale.
-local function load_files(root, commits)
+-- Fetch the file lists of the given commits that aren't cached yet, in the
+-- background, then call `on_done`. Lists are keyed by commit id, which changes
+-- whenever a commit is rewritten, so they never go stale.
+local function load_files(root, commits, on_done)
 	local missing = {}
 	for _, c in ipairs(commits) do
 		if not file_cache[c.commit_id] then missing[#missing + 1] = c.commit_id end
 	end
-	if #missing == 0 then return end
+	if #missing == 0 then return on_done() end
 
-	local files, err = jj.files(root, missing)
-	if not files then
-		vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
-		return
-	end
-	for id, list in pairs(files) do file_cache[id] = list end
+	jj.files(root, missing, function(files, err)
+		if not files then
+			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
+		else
+			for id, list in pairs(files) do file_cache[id] = list end
+		end
+		on_done()
+	end)
 end
 
 -- What a line shows, stable across re-renders: nil for graph-only lines.
@@ -224,28 +226,14 @@ local function item_key(item)
 	return table.concat({ item.commit.change_id, item.kind, detail }, "\0")
 end
 
-local function refresh(buf)
+-- Show freshly read rows, keeping each cursor on what it was on.
+local function show_rows(buf, rows)
 	local view = views[buf]
-	view.stale = nil
-	local rows, err = jj.log(view.root, view.revset)
-	if not rows then
-		vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
-		return
-	end
-
 	local cursors = {}
 	for _, win in ipairs(vim.fn.win_findbuf(buf)) do
 		local pos = vim.api.nvim_win_get_cursor(win)
 		cursors[win] = { key = item_key(view.items[pos[1]]), pos = pos }
 	end
-
-	local expanded = {}
-	for _, row in ipairs(rows) do
-		if row.kind == "commit" and view.expanded[row.commit.change_id] then
-			expanded[#expanded + 1] = row.commit
-		end
-	end
-	load_files(view.root, expanded)
 
 	local shown = {}
 	for _, row in ipairs(rows) do
@@ -273,6 +261,43 @@ local function refresh(buf)
 	highlight_block(buf)
 end
 
+-- Re-read the log in the background. One read runs at a time: a refresh
+-- asked for meanwhile runs once it ends, so the log ends up current.
+local function refresh(buf)
+	local view = views[buf]
+	view.stale = nil
+	if view.reading then
+		view.reread = true
+		return
+	end
+
+	view.reading = true
+	jj.log(view.root, view.revset, function(rows, err)
+		if not rows then
+			view.reading = nil
+			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
+			return
+		end
+
+		local expanded = {}
+		for _, row in ipairs(rows) do
+			if row.kind == "commit" and view.expanded[row.commit.change_id] then
+				expanded[#expanded + 1] = row.commit
+			end
+		end
+		load_files(view.root, expanded, function()
+			view.reading = nil
+			if views[buf] ~= view then return end
+
+			show_rows(buf, rows)
+			if view.reread then
+				view.reread = nil
+				refresh(buf)
+			end
+		end)
+	end)
+end
+
 --- Re-read the root's logs after the repo changed: the ones in a window now,
 --- the rest once they're shown again.
 ---@param root string
@@ -296,8 +321,9 @@ function M.expand()
 	if not c or view.expanded[c.change_id] then return end
 
 	view.expanded[c.change_id] = true
-	load_files(view.root, { c })
-	render(buf)
+	load_files(view.root, { c }, function()
+		if views[buf] == view and view.expanded[c.change_id] then render(buf) end
+	end)
 end
 
 --- Collapse the commit under the cursor (or the one the cursor is inside).
@@ -333,9 +359,10 @@ function M.preview(in_tab)
 	elseif not in_tab then
 		diff.open_show(view.root, item.commit)
 	else
-		load_files(view.root, { item.commit })
-		local files = file_cache[item.commit.commit_id]
-		if files then diff.open_files(view.root, item.commit, files) end
+		load_files(view.root, { item.commit }, function()
+			local files = file_cache[item.commit.commit_id]
+			if files then diff.open_files(view.root, item.commit, files) end
+		end)
 	end
 end
 
@@ -353,23 +380,25 @@ local function set_wc_stale(root, wc_stale)
 	return changed
 end
 
--- Run a jj command that changes the repo. The log refreshes through its
--- watcher; buffers of files jj rewrote reload (with 'autoread').
-local function exec(root, args)
-	local ok, err = jj.exec(root, args)
-	if not ok then
-		if not jj.is_stale(err) then
-			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
-		elseif set_wc_stale(root, true) then
-			-- Warn once, in one line: a longer message waits for Enter, which
-			-- blocks an nvim with no UI attached.
-			vim.notify("jumanji: the working copy is stale, press U in the log to update it", vim.log.levels.WARN)
+-- Run a jj command that changes the repo, in the background, then call
+-- `on_done` if it succeeded. The log refreshes through its watcher; buffers of
+-- files jj rewrote reload (with 'autoread').
+local function exec(root, args, on_done)
+	jj.exec(root, args, function(ok, err)
+		if not ok then
+			if not jj.is_stale(err) then
+				vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
+			elseif set_wc_stale(root, true) then
+				-- Warn once, in one line: a longer message waits for Enter, which
+				-- blocks an nvim with no UI attached.
+				vim.notify("jumanji: the working copy is stale, press U in the log to update it", vim.log.levels.WARN)
+			end
+			return
 		end
-		return false
-	end
-	set_wc_stale(root, nil)
-	vim.cmd.checktime()
-	return true
+		set_wc_stale(root, nil)
+		vim.cmd.checktime()
+		if on_done then on_done() end
+	end)
 end
 
 --- Make the commit under the cursor the working copy (`jj edit`).
@@ -398,16 +427,17 @@ function M.open_file(in_tab)
 		return
 	end
 
-	if not exec(view.root, { "edit", item.commit.commit_id }) then return end
-	local path = vim.fs.joinpath(view.root, item.file.path)
-	vim.cmd((in_tab and "tabedit " or "belowright split ") .. vim.fn.fnameescape(path))
+	exec(view.root, { "edit", item.commit.commit_id }, function()
+		local path = vim.fs.joinpath(view.root, item.file.path)
+		vim.cmd((in_tab and "tabedit " or "belowright split ") .. vim.fn.fnameescape(path))
+	end)
 end
 
 --- Update the log's stale working copy (`jj workspace update-stale`) in the
 --- background.
 function M.update_stale()
 	local root = views[vim.api.nvim_get_current_buf()].root
-	jj.exec_async(root, { "workspace", "update-stale" }, function(_, err)
+	jj.exec(root, { "workspace", "update-stale" }, function(_, err)
 		if err then
 			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
 			return
@@ -457,10 +487,11 @@ function M.abandon()
 	local prompt = ("Abandon %d commit%s?\n%s"):format(#targets, #targets == 1 and "" or "s", table.concat(lines, "\n"))
 	if vim.fn.confirm(prompt, "&Yes\n&No", 2) ~= 1 then return end
 
-	if exec(view.root, vim.list_extend({ "abandon" }, ids)) then
+	exec(view.root, vim.list_extend({ "abandon" }, ids), function()
+		if views[buf] ~= view then return end
 		view.selected = {}
 		render(buf)
-	end
+	end)
 end
 
 -- Real paths, so a symlink (like macOS's /tmp) can lead to either side.
@@ -470,7 +501,7 @@ end
 
 -- Forget a workspace in the background and, given its directory, then delete that.
 local function forget_workspace(root, name, dir)
-	jj.exec_async(root, { "workspace", "forget", name }, function(_, err)
+	jj.exec(root, { "workspace", "forget", name }, function(_, err)
 		if err then
 			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
 			return
@@ -545,24 +576,25 @@ function M.set_bookmark()
 	local c = commit_at(vim.api.nvim_get_current_buf(), vim.fn.line("."))
 	if not c then return end
 
-	local bookmarks, err = jj.bookmarks(view.root)
-	if not bookmarks then
-		vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
-		return
-	end
-	local names = {}
-	for _, b in ipairs(bookmarks) do
-		if not b.remote then names[#names + 1] = b.name end
-	end
-	if #names == 0 then
-		vim.notify("jumanji: no local bookmarks")
-		return
-	end
-
-	vim.ui.select(names, { prompt = "Move bookmark to " .. c.change_id:sub(1, 8) }, function(name)
-		if name then
-			exec(view.root, { "bookmark", "set", name, "--allow-backwards", "-r", c.commit_id })
+	jj.bookmarks(view.root, function(bookmarks, err)
+		if not bookmarks then
+			vim.notify("jumanji: " .. err, vim.log.levels.ERROR)
+			return
 		end
+		local names = {}
+		for _, b in ipairs(bookmarks) do
+			if not b.remote then names[#names + 1] = b.name end
+		end
+		if #names == 0 then
+			vim.notify("jumanji: no local bookmarks")
+			return
+		end
+
+		vim.ui.select(names, { prompt = "Move bookmark to " .. c.change_id:sub(1, 8) }, function(name)
+			if name then
+				exec(view.root, { "bookmark", "set", name, "--allow-backwards", "-r", c.commit_id })
+			end
+		end)
 	end)
 end
 

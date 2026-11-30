@@ -64,24 +64,34 @@ local function parse(stdout)
 	return rows
 end
 
--- Run jj synchronously; returns the parsed stdout, or nil and jj's stderr.
-local function run(root, cmd, parser)
-	local obj = vim.system(cmd, { cwd = root, text = true }):wait()
-	if obj.code ~= 0 then return nil, vim.trim(obj.stderr or "") end
-	return parser(obj.stdout or "")
+-- Run jj; returns the parsed stdout, or nil and jj's stderr. Given
+-- `on_done`, run it in the background and pass those to `on_done` on the main
+-- loop instead.
+local function run(root, cmd, parser, on_done)
+	local function result(obj)
+		if obj.code ~= 0 then return nil, vim.trim(obj.stderr or "") end
+		return parser(obj.stdout or "")
+	end
+
+	if not on_done then return result(vim.system(cmd, { cwd = root, text = true }):wait()) end
+	vim.system(cmd, { cwd = root, text = true }, function(obj)
+		vim.schedule(function() on_done(result(obj)) end)
+	end)
 end
 
---- Run `jj log`; returns rows, or nil and an error.
+--- Run `jj log`; returns rows, or nil and an error. Given `on_done`, in the
+--- background.
 ---@param root string
 ---@param revset string?
+---@param on_done? fun(rows: table?, err: string?)
 ---@return table? rows, string? err
-function M.log(root, revset)
+function M.log(root, revset, on_done)
 	local cmd = { "jj", "log", "--ignore-working-copy", "--color=never", "--no-pager", "-T", TEMPLATE }
 	if revset then
 		vim.list_extend(cmd, { "-r", revset })
 	end
 
-	return run(root, cmd, parse)
+	return run(root, cmd, parse, on_done)
 end
 
 -- Per commit: a record separator and its short id on one line, then one line
@@ -107,25 +117,28 @@ local function parse_files(stdout)
 	return by_commit
 end
 
---- List the files changed in each of the given commits, in one jj call.
+--- List the files changed in each of the given commits, in one jj call in
+--- the background.
 ---@param root string
 ---@param commit_ids string[] short (8-char) commit ids
----@return table? files_by_commit_id, string? err
-function M.files(root, commit_ids)
+---@param on_done fun(files_by_commit_id: table?, err: string?)
+function M.files(root, commit_ids, on_done)
 	local cmd = {
 		"jj", "log", "--ignore-working-copy", "--color=never", "--no-pager", "--no-graph",
 		"-r", table.concat(commit_ids, " | "), "-T", FILES_TEMPLATE,
 	}
-	return run(root, cmd, parse_files)
+	run(root, cmd, parse_files, on_done)
 end
 
---- A commit's header, message and whole change in git's diff format.
+--- A commit's header, message and whole change in git's diff format. Given
+--- `on_done`, in the background.
 ---@param root string
 ---@param rev string
+---@param on_done? fun(text: string?, err: string?)
 ---@return string? text, string? err
-function M.show_git(root, rev)
+function M.show_git(root, rev, on_done)
 	local cmd = { "jj", "show", "--git", "--ignore-working-copy", "--color=never", "--no-pager", "-r", rev }
-	return run(root, cmd, function(out) return out end)
+	return run(root, cmd, function(out) return out end, on_done)
 end
 
 --- Whether jj failed because the working copy is stale, which
@@ -136,12 +149,12 @@ function M.is_stale(err)
 	return err:find("working copy is stale", 1, true) ~= nil
 end
 
---- Run a jj command that changes the repo; returns nil and jj's stderr on failure.
+--- Run a jj command that changes the repo, in the background.
 ---@param root string
 ---@param args string[]
----@return true? ok, string? err
-function M.exec(root, args)
-	return run(root, vim.list_extend({ "jj", "--no-pager" }, args), function() return true end)
+---@param on_done fun(ok: true?, err: string?)
+function M.exec(root, args, on_done)
+	run(root, vim.list_extend({ "jj", "--no-pager" }, args), function() return true end, on_done)
 end
 
 local BOOKMARK_TEMPLATE = table.concat({
@@ -156,9 +169,11 @@ local BOOKMARK_TEMPLATE = table.concat({
 --- when there's a local one of its name, which is `out_of_sync` when it
 --- differs from a tracked remote. So are the git remote that mirrors the
 --- backing repo, and local bookmarks deleted but not yet pushed.
+--- Given `on_done`, in the background.
 ---@param root string
+---@param on_done? fun(bookmarks: table[]?, err: string?)
 ---@return table[]? bookmarks { name, remote?, out_of_sync, conflict, change_id?, description?, commit_id? }, string? err
-function M.bookmarks(root)
+function M.bookmarks(root, on_done)
 	local cmd = {
 		"jj", "bookmark", "list", "--all-remotes", "--ignore-working-copy", "--color=never", "--no-pager",
 		"-T", BOOKMARK_TEMPLATE,
@@ -187,7 +202,7 @@ function M.bookmarks(root)
 			end
 		end
 		return list
-	end)
+	end, on_done)
 end
 
 local PARENTS_TEMPLATE = [[commit_id.short(8) ++ "\x1f" ++ if(self.contained_in("trunk()"), "1") ++ "\x1f" ++ ]] ..
@@ -228,28 +243,6 @@ function M.remote_url(root, name)
 	end)
 end
 
--- Run jj in the background. `on_done` runs on the main loop with the parsed
--- stdout, or nil and jj's stderr.
-local function run_async(root, cmd, parser, on_done)
-	vim.system(cmd, { cwd = root, text = true }, function(obj)
-		vim.schedule(function()
-			if obj.code ~= 0 then
-				on_done(nil, vim.trim(obj.stderr or ""))
-				return
-			end
-			on_done(parser(obj.stdout or ""))
-		end)
-	end)
-end
-
---- Run a jj command that changes the repo, in the background.
----@param root string
----@param args string[]
----@param on_done fun(ok: true?, err: string?)
-function M.exec_async(root, args, on_done)
-	run_async(root, vim.list_extend({ "jj", "--no-pager" }, args), function() return true end, on_done)
-end
-
 --- List the repo's workspaces in the background. `root` is nil for a
 --- workspace jj has no path for.
 ---@param root string
@@ -259,7 +252,7 @@ function M.workspaces(root, on_done)
 		"jj", "workspace", "list", "--ignore-working-copy", "--color=never", "--no-pager",
 		"-T", [[name ++ "\x1f" ++ root ++ "\n"]],
 	}
-	run_async(root, cmd, function(out)
+	run(root, cmd, function(out)
 		local list = {}
 		for line in vim.gsplit(out, "\n", { plain = true, trimempty = true }) do
 			local f = vim.split(line, "\x1f", { plain = true })
@@ -333,15 +326,16 @@ function M.working_copy(root, on_done)
 	end)
 end
 
---- Read a file's content at a revision, synchronously.
+--- Read a file's content at a revision in the background. `on_done` runs on
+--- the main loop.
 ---@param root string
 ---@param rev string
 ---@param path string repo-relative
----@return vim.SystemCompleted
-function M.file_show(root, rev, path)
+---@param on_done fun(obj: vim.SystemCompleted)
+function M.file_show(root, rev, path, on_done)
 	local fileset = "root-file:" .. vim.json.encode(path)
 	local cmd = { "jj", "file", "show", "--ignore-working-copy", "--no-pager", "-r", rev, fileset }
-	return vim.system(cmd, { cwd = root, text = true }):wait()
+	vim.system(cmd, { cwd = root, text = true }, vim.schedule_wrap(on_done))
 end
 
 return M
