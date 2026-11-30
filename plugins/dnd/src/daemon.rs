@@ -1574,6 +1574,46 @@ mod tests {
     }
 
     #[test]
+    fn accepting_a_message_runs_its_actor_unless_it_is_a_notice() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let stray = orc_peer(&mut daemon);
+        daemon
+            .from_actor(
+                &orc,
+                ActorCommand::Adopt {
+                    actor: Target::Id(stray),
+                    caps: Caps::default(),
+                },
+            )
+            .expect("the adopt succeeds");
+        let notice = daemon.state().messages()[0].envelope.id().clone();
+        daemon
+            .from_actor(
+                &orc,
+                ActorCommand::Send {
+                    to: Target::Id(stray),
+                    message: outgoing("input", "go on"),
+                },
+            )
+            .expect("the send succeeds");
+
+        let cases = [
+            ("a notice", notice, Status::Idle),
+            ("an input", MessageId::new("input"), Status::Running),
+        ];
+
+        for (case, message, expected) in cases {
+            daemon.accepted(&stray, &message);
+            let status = find(&mut daemon, &stray)
+                .expect("the actor is listed")
+                .status()
+                .clone();
+            assert_eq!((case, status), (case, expected));
+        }
+    }
+
+    #[test]
     fn adopting_moves_the_live_subtree_beside_the_adopter_parents_first() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
