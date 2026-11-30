@@ -4,8 +4,9 @@
 //! a goblin with the `subagents` cap, adds a child under itself with [`ActorCommand::Spawn`] and
 //! moves another actor under itself with [`ActorCommand::Adopt`]. [`ActorCommand::Free`] cuts the
 //! edge above an actor. Nothing places an actor under someone other than the caller, and the user
-//! never changes an edge. Both name existing actors by a [`Target`]. Only the user drops dead
-//! actors from the registry, with [`UserCommand::Forget`].
+//! never changes an edge. Both name existing actors by a [`Target`]. Closing keeps an actor in the
+//! registry, closed, so it can be resumed; only the user drops dead actors from the registry, with
+//! [`UserCommand::Forget`].
 //!
 //! A [`Spawn`] says what to start: a [`Context`] (a fork pi wrote, or nothing) in a [`Folder`]
 //! (borrowed, or a new jj workspace).
@@ -27,7 +28,8 @@ use crate::message::Outgoing;
 pub enum UserCommand {
     /// Starts a new root.
     Start(Spawn),
-    /// Restarts a dead actor's terminal and pi in its folder. Its parent stays as it was.
+    /// Restarts a dead actor's terminal and pi in its folder, adding its workspace back first if
+    /// closing removed it. Its parent stays as it was.
     Resume(Target),
     Send {
         to: Target,
@@ -36,9 +38,9 @@ pub enum UserCommand {
     Peek(Target),
     List,
     /// Closes the actor's goblins, bottom-up, then stops the actor and removes its workspace if it
-    /// owns one.
+    /// owns one. They stay registered, closed, until forgotten.
     Close(Target),
-    /// Drops a dead actor and its goblins, all dead too, from the registry. Their session files and
+    /// Drops a dead or closed actor and its goblins, all dead too, from the registry. Their session files and
     /// folders stay. Only the user may.
     Forget(Target),
 }

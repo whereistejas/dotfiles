@@ -39,30 +39,9 @@ impl Workspaces {
     pub(super) fn add(&self, from: &Path, name: &Name) -> Result<Workspace, HostError> {
         let source = PathBuf::from(run("jj", from, ["root"])?.trim_end());
         let dir = sibling(&source, name);
-        if dir.exists() {
-            return Err(HostError(format!("{} already exists", dir.display())));
-        }
 
         // Run from `from`, so jj snapshots its working copy first and `@` is that commit.
-        let name = name.to_string();
-        run(
-            "jj",
-            from,
-            [
-                OsStr::new("workspace"),
-                OsStr::new("add"),
-                OsStr::new("--colocate"),
-                OsStr::new("--name"),
-                OsStr::new(&name),
-                OsStr::new("-r"),
-                OsStr::new("@"),
-                dir.as_os_str(),
-            ],
-        )?;
-
-        if source.join("Cargo.toml").is_file() {
-            self.warm_up(&source, &dir)?;
-        }
+        self.add_on(from, &source, &dir, name, &["@"])?;
         Ok(Workspace {
             dir,
             source,
@@ -78,7 +57,48 @@ impl Workspaces {
         name: &Name,
         on: &[ChangeId],
     ) -> Result<(), HostError> {
-        todo!("restore {workspace:?} as {name} on {on:?}")
+        let on: Vec<&str> = on.iter().map(ChangeId::as_str).collect();
+        self.add_on(
+            &workspace.source,
+            &workspace.source,
+            &workspace.dir,
+            name,
+            &on,
+        )
+    }
+
+    /// Adds the workspace `name` in `dir`, with jj run in `from`, on the `revisions`, and warms it
+    /// up if `source` is a Rust project.
+    fn add_on(
+        &self,
+        from: &Path,
+        source: &Path,
+        dir: &Path,
+        name: &Name,
+        revisions: &[&str],
+    ) -> Result<(), HostError> {
+        if dir.exists() {
+            return Err(HostError(format!("{} already exists", dir.display())));
+        }
+
+        let name = name.to_string();
+        let mut args = vec![
+            OsStr::new("workspace"),
+            OsStr::new("add"),
+            OsStr::new("--colocate"),
+            OsStr::new("--name"),
+            OsStr::new(&name),
+        ];
+        for revision in revisions {
+            args.extend([OsStr::new("-r"), OsStr::new(revision)]);
+        }
+        args.push(dir.as_os_str());
+        run("jj", from, args)?;
+
+        if source.join("Cargo.toml").is_file() {
+            self.warm_up(source, dir)?;
+        }
+        Ok(())
     }
 
     pub(super) fn remove(&self, workspace: &Workspace) -> Result<Vec<ChangeId>, HostError> {
@@ -113,9 +133,30 @@ impl Workspaces {
         // it until it's updated. Forgetting from inside it then snapshots its last edits into its
         // commit first.
         run("jj", &dir, ["workspace", "update-stale"])?;
+        // Forgetting abandons a working-copy commit with no changes and no description, so its
+        // parents are what it sat on.
+        let kept = run(
+            "jj",
+            &dir,
+            [
+                "log",
+                "--no-graph",
+                "-r",
+                "@",
+                "-T",
+                r#"if(empty && description == "", parents.map(|p| p.change_id()).join("\n"), change_id) ++ "\n""#,
+            ],
+        )?;
+        let on = kept
+            .lines()
+            .map(|id| {
+                id.parse()
+                    .map_err(|error| HostError(format!("jj printed {error}")))
+            })
+            .collect::<Result<Vec<ChangeId>, HostError>>()?;
         run("jj", &dir, ["workspace", "forget", name])?;
         fs::remove_dir_all(&dir).map_err(|error| HostError::io(&dir, error))?;
-        todo!("the changes {} sat on", dir.display())
+        Ok(on)
     }
 }
 

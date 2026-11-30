@@ -290,12 +290,14 @@ impl Actor {
 
     /// Closing removed the workspace it owns, whose working copy sat on `on`.
     pub fn workspace_removed(&mut self, on: Vec<ChangeId>) {
-        todo!("keep {on:?}")
+        if let Place::Owned(workspace) = &mut self.place {
+            workspace.removed = Some(on);
+        }
     }
 
     /// Its pi was stopped, and its workspace removed if it owns one.
     pub fn close(&mut self) {
-        todo!()
+        self.status = Status::Closed;
     }
 
     /// The daemon restarted: a live actor waits for its pi to say hello again. A dead one stays
@@ -309,6 +311,9 @@ impl Actor {
 
     /// A resume launched it again, in a new pane.
     pub fn restart(&mut self, pane: Pane) {
+        if let Place::Owned(workspace) = &mut self.place {
+            workspace.removed = None;
+        }
         self.pane = pane;
         self.status = Status::Starting;
     }
@@ -382,7 +387,10 @@ impl FromStr for ChangeId {
     type Err = ChangeIdError;
 
     fn from_str(id: &str) -> Result<Self, Self::Err> {
-        todo!("parse {id}")
+        if id.is_empty() || !id.bytes().all(|letter| (b'k'..=b'z').contains(&letter)) {
+            return Err(ChangeIdError(id.to_owned()));
+        }
+        Ok(Self(id.to_owned()))
     }
 }
 
@@ -545,7 +553,7 @@ pub enum Status {
 impl Status {
     /// Whether its pi is gone, having exited or been closed, so only a resume brings it back.
     pub fn is_dead(&self) -> bool {
-        todo!()
+        matches!(self, Self::Dead(_) | Self::Closed)
     }
 }
 

@@ -109,6 +109,13 @@ export type Place = { borrowed: string } | { owned: { dir: string; source: strin
 /** An actor is dead once it exited or was closed. */
 export type Status = "starting" | "running" | "idle" | "closed" | { dead: Exit };
 
+/** A status whose pi is still there. */
+export type Live = Exclude<Status, "closed" | { dead: unknown }>;
+
+export function isLive(status: Status): status is Live {
+	return status === "starting" || status === "running" || status === "idle";
+}
+
 export interface Actor {
 	id: ActorId;
 	name: string;

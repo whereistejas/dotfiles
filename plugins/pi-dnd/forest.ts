@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import type { Actor, ActorId, Listed, Status } from "./wire.ts";
+import { type Actor, type ActorId, isLive, type Listed, type Live } from "./wire.ts";
 
 const GAP = "  ";
 const GRAPHEMES = new Intl.Segmenter();
@@ -23,7 +23,6 @@ export type Tone = "running" | "starting" | "dead";
 /** Styles `text` in `tone`'s colour. */
 export type Paint = (tone: Tone, text: string) => string;
 
-type Live = Exclude<Status, { dead: unknown }>;
 type LiveRow = Row & { actor: { status: Live } };
 
 /** A stretch of a line, in its tone if it has one. */
@@ -34,7 +33,7 @@ interface Part {
 
 /** The footer status for an actor's live goblins (direct children not dead), or none when it has none. */
 export function goblinStatus(actors: Actor[], me: ActorId): string | undefined {
-	const live = actors.filter((actor) => parentOf(actor) === me && typeof actor.status === "string").length;
+	const live = actors.filter((actor) => parentOf(actor) === me && isLive(actor.status)).length;
 	return live > 0 ? `🔴 ${live}` : undefined;
 }
 
@@ -43,8 +42,8 @@ export function goblinStatus(actors: Actor[], me: ActorId): string | undefined {
  * status, folder and what each is doing; then one line folding every dead actor. No line is wider than `width` cells.
  */
 export function forestLines(rows: Row[], me: ActorId, width: number, paint: Paint): string[] {
-	const live = rows.filter((row): row is LiveRow => typeof row.actor.status === "string");
-	const dead = rows.filter((row) => typeof row.actor.status !== "string").map((row) => row.actor.name);
+	const live = rows.filter((row): row is LiveRow => isLive(row.actor.status));
+	const dead = rows.filter((row) => !isLive(row.actor.status)).map((row) => row.actor.name);
 
 	const lines = tree(live, me).map(({ prefix, row: { actor, doing } }) => ({
 		name: `${prefix}${actor.supervision === "free" ? "⚫" : "🔴"} ${actor.name}`,

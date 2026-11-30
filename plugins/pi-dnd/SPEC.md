@@ -162,7 +162,7 @@ levels) and ⚫ for a root or 🔴 for a goblin; its status, running in the them
 colour, starting in its warning colour, idle plain; its folder's basename; and what it's
 doing, then `· N bg` when it has background processes. The tree and the branch holding this
 actor come first, and a goblin whose parent isn't live is a root of its own. Every dead
-actor folds into one dimmed line at the bottom, `N dead: name, name, …`, naming as many as
+actor, a closed one too, folds into one dimmed line at the bottom, `N dead: name, name, …`, naming as many as
 fit. No line is wider than the width pi renders it at: what an actor is doing is cut first,
 with `…`, then the columns.
 
@@ -170,6 +170,7 @@ What an actor is doing is the newest `window-title` summary in its session file,
 its newest session name, read back from the end of the file only as far as needed. pi runs
 an extension command at once, even mid-run.
 
+A closed actor stays listed, dead, until it's forgotten, so `resume` can reopen it.
 `/dnd forget <name>` drops a dead actor and its goblins, all dead too, from the daemon, so
 they leave the forest; their session files and folders stay. It's a command for the user,
 sent on a connection of its own as the CLI sends one, so the `dnd` tool can't forget.

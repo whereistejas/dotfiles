@@ -24,6 +24,7 @@ use std::fmt::{self, Display, Formatter};
 
 use crate::actor::{
     Actor, ActorId, Author, CannotFree, Caps, Exit, Name, Pane, Place, Status, Supervision,
+    Workspace,
 };
 use crate::command::{ActorCommand, Folder, Spawn, Target, UserCommand};
 use crate::host::process::Pid;
@@ -224,19 +225,14 @@ impl<H: Host> Daemon<H> {
     fn undo_place(&mut self, place: &Place, error: HostError) -> HostError {
         match place {
             Place::Borrowed(_) => error,
-            Place::Owned(workspace) => match self.host.remove_workspace(workspace) {
-                Ok(_) => error,
-                Err(removing) => HostError(format!(
-                    "{error}; removing its workspace failed too: {removing}"
-                )),
-            },
+            Place::Owned(workspace) => undo_workspace(&mut self.host, workspace, error),
         }
     }
 
     fn resume(&mut self, target: &Target) -> Result<Response, Refusal> {
         let id = self.resolve(target)?;
         let actor = &self.state.actors[&id];
-        if !matches!(actor.status(), Status::Dead(_)) {
+        if !actor.status().is_dead() {
             return Err(Refusal::Alive(id));
         }
 
@@ -248,7 +244,24 @@ impl<H: Host> Daemon<H> {
             model: None,
             near: self.near(actor.supervision()),
         };
-        let pane = self.host.launch(&launch)?;
+        let restored = match actor.place() {
+            Place::Owned(
+                workspace @ Workspace {
+                    removed: Some(on), ..
+                },
+            ) => {
+                self.host.restore_workspace(workspace, actor.name(), on)?;
+                Some(workspace)
+            }
+            Place::Owned(_) | Place::Borrowed(_) => None,
+        };
+        let pane = match (self.host.launch(&launch), restored) {
+            (Ok(pane), _) => pane,
+            (Err(error), None) => return Err(error.into()),
+            (Err(error), Some(workspace)) => {
+                return Err(undo_workspace(&mut self.host, workspace, error).into());
+            }
+        };
         self.actor_mut(&id).restart(pane);
 
         Ok(Response::Done)
@@ -257,7 +270,7 @@ impl<H: Host> Daemon<H> {
     fn send(&mut self, to: &Target, message: Outgoing, from: Author) -> Result<Response, Refusal> {
         let id = self.resolve(to)?;
         let actor = &self.state.actors[&id];
-        if matches!(actor.status(), Status::Dead(_)) {
+        if actor.status().is_dead() {
             return Err(Refusal::Dead(id));
         }
 
@@ -275,7 +288,7 @@ impl<H: Host> Daemon<H> {
 
     fn adopt(&mut self, by: &ActorId, target: &Target, caps: Caps) -> Result<Response, Refusal> {
         let id = self.resolve(target)?;
-        if matches!(self.state.actors[&id].status(), Status::Dead(_)) {
+        if self.state.actors[&id].status().is_dead() {
             return Err(Refusal::Dead(id));
         }
         if id == *by || self.ancestors(by).contains(&id) {
@@ -310,23 +323,27 @@ impl<H: Host> Daemon<H> {
         Ok(Response::Done)
     }
 
-    /// Closes the actor's goblins deepest first, then the actor. Each one's processes end
-    /// before its pi does, while they still run under it.
+    /// Closes the actor's goblins deepest first, then the actor, skipping any already closed. Each
+    /// one's processes end before its pi does, while they still run under it. They stay registered,
+    /// closed, with the changes their removed workspaces sat on, so a resume can bring them back.
     fn close(&mut self, id: &ActorId) -> Result<Response, Refusal> {
         let mut doomed = self.descendants(id);
         doomed.push(*id);
 
         for id in doomed {
+            if *self.state.actors[&id].status() == Status::Closed {
+                continue;
+            }
             self.host.kill(&id, self.pis.get(&id).copied());
             let actor = &self.state.actors[&id];
             self.host.stop(actor.pane())?;
-            match actor.place() {
-                Place::Borrowed(_) => {}
-                Place::Owned(workspace) => {
-                    self.host.remove_workspace(workspace)?;
-                }
+            if let Place::Owned(workspace) = actor.place() {
+                let on = self.host.remove_workspace(workspace)?;
+                self.actor_mut(&id).workspace_removed(on);
             }
-            self.unregister(&id);
+            self.actor_mut(&id).close();
+            self.pis.remove(&id);
+            self.drop_messages_to(&id);
         }
 
         Ok(Response::Done)
@@ -340,7 +357,7 @@ impl<H: Host> Daemon<H> {
         forgotten.extend(self.descendants(&id));
         let live = forgotten
             .iter()
-            .find(|id| !matches!(self.state.actors[id].status(), Status::Dead(_)));
+            .find(|id| !self.state.actors[id].status().is_dead());
         if let Some(live) = live {
             return Err(Refusal::Alive(*live));
         }
@@ -353,6 +370,10 @@ impl<H: Host> Daemon<H> {
     fn unregister(&mut self, id: &ActorId) {
         self.state.actors.remove(id);
         self.pis.remove(id);
+        self.drop_messages_to(id);
+    }
+
+    fn drop_messages_to(&mut self, id: &ActorId) {
         self.state
             .messages
             .retain(|tracked| tracked.envelope.to() != id);
@@ -465,6 +486,9 @@ impl<H: Host> Daemon<H> {
         let Some(dead) = self.state.actors.get_mut(actor) else {
             return;
         };
+        if *dead.status() == Status::Closed {
+            return;
+        }
         dead.die(exit.clone());
         self.pis.remove(actor);
 
@@ -650,6 +674,16 @@ impl<H: Host> Daemon<H> {
     }
 }
 
+/// Removes a workspace added for a launch that failed, keeping the error that failed it.
+fn undo_workspace<H: Host>(host: &mut H, workspace: &Workspace, error: HostError) -> HostError {
+    match host.remove_workspace(workspace) {
+        Ok(_) => error,
+        Err(removing) => HostError(format!(
+            "{error}; removing its workspace failed too: {removing}"
+        )),
+    }
+}
+
 /// Moves the window of `id` beside `near`, its new parent's pane, or on its own for a new root,
 /// then each of its goblins beside its parent. A dead actor has no window, and its goblins stay
 /// where they are.
@@ -660,7 +694,7 @@ fn rehome<H: Host>(
     near: Option<&Pane>,
 ) -> Result<(), HostError> {
     let actor = &actors[id];
-    if matches!(actor.status(), Status::Dead(_)) {
+    if actor.status().is_dead() {
         return Ok(());
     }
     host.rehome(actor.pane(), actor.name(), near)?;
@@ -686,7 +720,7 @@ pub enum Refusal {
     NotAncestor,
     /// Adopt and send need a live actor; resume it first.
     Dead(ActorId),
-    /// Resume needs a dead actor, and forget needs the actor and its goblins dead.
+    /// Resume needs a dead or closed actor, and forget needs the actor and its goblins dead.
     Alive(ActorId),
     /// An actor can't adopt itself or one of its ancestors.
     Cycle,

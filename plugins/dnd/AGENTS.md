@@ -24,6 +24,10 @@ stderr.
   socket file that nothing answers on is removed.
 - Sessions live in `~/.pi/agent/sessions`. Rex is `$DND_REX`, else `rex` on `PATH`. A new Rust
   workspace runs the warm-up build `WARM_UP` (`src/host/workspace.rs`).
+- Closing an actor keeps it in the registry, closed, until `forget` drops it. Closing one that
+  owns a workspace records the jj changes its working copy sat on (its own change, or its parents
+  when jj abandons an empty one) before removing it, and resuming it adds the workspace back in
+  the same folder on them, with the same warm-up.
 - Rex gives a pane the Rex server's environment, not the daemon's, so a launched pi gets
   `DND_SOCKET` and each variable in `PASSED` (`src/main.rs`) the daemon has, such as
   `NODE_EXTRA_CA_CERTS`. Set them in `~/.config/dnd/env`, or start a foreground daemon from a

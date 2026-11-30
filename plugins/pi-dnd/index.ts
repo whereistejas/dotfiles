@@ -165,7 +165,7 @@ export default function (pi: ExtensionAPI) {
 - adopt: makes a running actor (target) a goblin of this session, under the caps given.
 - free: cuts a goblin (target) loose: it answers to nobody and runs under no policy.
 - send: delivers message to target. To your own goblin it's an instruction; to anyone else it's a request, answered when its run ends. when_busy: steer (default) lands after its current tool call, queue waits for its run to end.
-- resume: reopens a dead actor's session in a new pane. peek: its progress so far. list: every actor. close: stops a goblin, ends the processes it started and removes its workspace (its commits stay).
+- resume: reopens a dead or closed actor's session in a new pane, in its workspace added back on the commit it was closed on. peek: its progress so far. list: every actor. close: stops a goblin, ends the processes it started and removes its workspace (its commits stay); it stays listed, closed, so it can be resumed.
 Reports and replies arrive as messages on their own: after spawn or send, return control or keep working; never sleep or poll for them.`,
 		promptSnippet: "Command other pi sessions through the dnd daemon: spawn, adopt, free, resume, send, peek, list, close",
 		promptGuidelines: [
