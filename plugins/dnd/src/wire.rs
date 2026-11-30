@@ -21,7 +21,7 @@ use std::path::PathBuf;
 
 use serde::de::{DeserializeOwned, Error};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::actor::{Actor, ActorId, Name, Pane, SessionFile, Supervision};
 use crate::command::{ActorCommand, UserCommand};
@@ -65,10 +65,10 @@ pub enum PiLine {
 /// A command, with the bare `"list"` an extension older than `list`'s filters sends taken as
 /// `list` with none.
 fn command<'de, D: Deserializer<'de>, C: DeserializeOwned>(deserializer: D) -> Result<C, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    if value == "list" {
-        todo!("take it as list with no filters")
-    }
+    let value = match Value::deserialize(deserializer)? {
+        Value::String(bare) if bare == "list" => json!({ "list": {} }),
+        value => value,
+    };
     C::deserialize(value).map_err(D::Error::custom)
 }
 
