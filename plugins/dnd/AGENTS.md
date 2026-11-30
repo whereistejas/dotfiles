@@ -23,7 +23,7 @@ stderr.
   beside it. A second daemon on the same socket exits with "dnd is already running"; a stale
   socket file that nothing answers on is removed.
 - Sessions live in `~/.pi/agent/sessions`. Rex is `$DND_REX`, else `rex` on `PATH`. A new Rust
-  workspace runs `agent-workspace`'s warm-up build.
+  workspace runs the warm-up build `WARM_UP` (`src/host/workspace.rs`).
 - Rex gives a pane the Rex server's environment, not the daemon's, so a launched pi gets
   `DND_SOCKET` and each variable in `PASSED` (`src/main.rs`) the daemon has, such as
   `NODE_EXTRA_CA_CERTS`. Set them in `~/.config/dnd/env`, or start a foreground daemon from a

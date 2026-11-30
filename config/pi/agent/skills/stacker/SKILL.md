@@ -56,9 +56,8 @@ You don't get, unless the user says so in that pass:
 ## Your workspace
 
 Work in your own jj workspace, never in the user's default one. If you were spawned as a
-goblin with `write: true`, you already have one. Otherwise create it with
-`agent-workspace add stacker` and pass its `brief=` line on if one is printed. If a stale
-`stacker` workspace is in the way, use `stacker-2` rather than deleting someone else's.
+goblin with `write: true`, you already have one. Otherwise stop and ask the
+user to start you as a dnd goblin with `write: true`.
 
 jj rewrites are repo-wide: a rebase you run moves commits in every workspace. So before
 rewriting anything, check for other writers:

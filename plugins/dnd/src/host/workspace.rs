@@ -1,4 +1,4 @@
-//! The jj workspaces actors own, as `scripts/agent-workspace` makes and removes them.
+//! The jj workspaces actors own.
 //!
 //! [`Workspaces`] adds a sibling `<repo>-<name>` on the source's working-copy commit. In a Rust
 //! repo it clones the source's `target/` (APFS clonefile: instant, no extra disk) and starts a
@@ -19,7 +19,7 @@ use crate::actor::{Name, Workspace};
 
 use super::HostError;
 
-/// The warm-up build `agent-workspace` runs.
+/// The warm-up build a new Rust workspace runs.
 pub const WARM_UP: &str =
     "cargo clippy --workspace --all-targets --locked && cargo test --workspace --no-run --locked";
 

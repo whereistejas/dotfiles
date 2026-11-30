@@ -42,10 +42,9 @@ Ask for explicit confirmation before you:
 - Add a dependency
 - Start a long-running background process
 
-Exception: create and remove jj workspaces for your own or a subagent's work with
-`agent-workspace` (see Version control → Agent workspaces) without asking, including the
-warm-up build it starts and deleting a workspace's folder once its work is integrated or
-dropped.
+Exception: spawn goblins with `write: true` and close them once their work is integrated
+or dropped, without asking. dnd creates and removes their jj workspaces, warm-up build
+included (see Version control → Agent workspaces).
 
 Never run `find /` or other filesystem-wide scans from the root; scope searches to the
 project or a known directory.
@@ -136,29 +135,18 @@ Always use `jj` instead of `git` for VCS operations (status, diff, log, bookmark
 
 ### Agent workspaces
 
-Create and remove jj workspaces with `agent-workspace` (the dotfiles' `scripts/`, on
-`PATH`), never with raw `jj workspace add` / `forget` / `rm -rf`:
+An agent gets its own jj workspace only from dnd: spawn a goblin with `write: true`. Never
+make or remove a workspace by hand (`jj workspace add` / `forget`, `rm -rf`).
 
-```bash
-agent-workspace add <name> [<revision>]  # sibling <repo>-<name>; prints dir=<path>, and brief=<line> in Rust
-agent-workspace remove <dir>             # stops its warm-up, forgets it (edits stay in its commit), deletes it
-```
-
-- It always passes `--colocate`, so the workspace gets its own Git worktree and
-  git-based tooling (editors, hooks, build scripts) works in it. This overrides any
-  skill that says workspaces lack `.git/`
-- In a Rust project, `add` clones the source workspace's `target/` (APFS clonefile:
-  instant, no extra disk) and starts a background warm-up build, so nobody waits
-  minutes on a cold build. Put its `brief=` line into the task of whoever works there,
-  and don't wait for the warm-up yourself: research and edit meanwhile
-- `dnd` spawn with `write: true` makes the same workspace itself, warm-up included, for
-  forked goblins and subagents alike. It passes no `brief=` line on, so in a Rust project
-  tell the goblin the warm-up runs (log: `target/agent-warmup.log`) and not to wait for
-  it, kill it or `cargo clean`
-- Clean up everything you created once the work is integrated or dropped:
-  `dnd close` for a goblin (it stops its pi, closes its Rex tab and removes its
-  workspace), `agent-workspace remove <dir>` for one you added by hand. A goblin never
-  removes its own workspace
+- dnd adds a sibling `<repo>-<name>` with `--colocate`, so the workspace gets its own Git
+  worktree and git-based tooling (editors, hooks, build scripts) works in it. This
+  overrides any skill that says workspaces lack `.git/`
+- In a Rust project it clones the source workspace's `target/` (APFS clonefile: instant,
+  no extra disk) and starts a background warm-up build. Tell the goblin it runs (log:
+  `target/agent-warmup.log`) and not to wait for it, kill it or `cargo clean`
+- `dnd close` stops the goblin's pi and warm-up, closes its Rex tab, forgets its workspace
+  (its commits stay) and deletes the folder. A goblin never removes its own workspace
+- A leftover workspace dnd doesn't know, from before dnd: ask the user before removing it
 
 ### Avoiding interactive jj commands
 
