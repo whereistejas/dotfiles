@@ -14,7 +14,8 @@
 //! ```
 //!
 //! pi runs directly (`--shell=none`), so its pane closes when it exits, and Rex's own session
-//! resume brings it back after Rex restarts. Commands name a block's session by the block's full
+//! resume brings it back after Rex restarts. Rex has no flag for the environment, so pi runs under
+//! `env DND_SOCKET=<socket>`, and connects to the daemon that launched it. Commands name a block's session by the block's full
 //! id (`-s <block>`), so they reach blocks in any session.
 
 use std::ffi::OsString;
@@ -167,7 +168,7 @@ struct Placed {
 
 /// The arguments to `rex` that launch pi in a new window of `session`, which a block's full id
 /// names too.
-fn run_args(launch: &Launch, session: &str, _socket: &Path) -> Vec<OsString> {
+fn run_args(launch: &Launch, session: &str, socket: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["run", "--json", "--shell=none", "--focus=false", "--label"]
         .map(OsString::from)
         .into();
@@ -175,7 +176,11 @@ fn run_args(launch: &Launch, session: &str, _socket: &Path) -> Vec<OsString> {
     args.extend([OsString::from("-c"), launch.cwd.clone().into_os_string()]);
     args.extend(["-s", session].map(OsString::from));
 
-    args.extend(["--", "pi", "--session"].map(OsString::from));
+    args.extend(["--", "env"].map(OsString::from));
+    let mut socket_var = OsString::from("DND_SOCKET=");
+    socket_var.push(socket);
+    args.push(socket_var);
+    args.extend(["pi", "--session"].map(OsString::from));
     args.push(PathBuf::from(launch.session.clone()).into_os_string());
 
     if let Some(model) = &launch.model {
