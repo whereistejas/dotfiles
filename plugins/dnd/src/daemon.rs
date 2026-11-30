@@ -676,13 +676,13 @@ pub enum Refusal {
 impl Display for Refusal {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoSuchActor(Target::Id(id)) => write!(f, "no actor has the id {id:?}"),
+            Self::NoSuchActor(Target::Id(id)) => write!(f, "no actor has the id {id}"),
             Self::NoSuchActor(Target::Name(name)) => write!(f, "no actor is named \"{name}\""),
             Self::NameTaken(name) => write!(f, "an actor is already named \"{name}\""),
             Self::CannotFree => CannotFree.fmt(f),
             Self::NotAncestor => f.write_str("only the user or an actor's ancestor can close it"),
-            Self::Dead(id) => write!(f, "actor {id:?} is dead; resume it first"),
-            Self::Alive(id) => write!(f, "actor {id:?} is still running"),
+            Self::Dead(id) => write!(f, "actor {id} is dead; resume it first"),
+            Self::Alive(id) => write!(f, "actor {id} is still running"),
             Self::Cycle => f.write_str("an actor can't adopt itself or its ancestors"),
             Self::NoSubagents => f.write_str("a goblin needs the subagents cap for that"),
             Self::CapsExceeded => f.write_str("a goblin can't grant caps it lacks"),
