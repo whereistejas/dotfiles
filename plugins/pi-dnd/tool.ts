@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import type { Actor, ActorCommand, Caps, ListFilter, Outgoing, Response } from "./wire.ts";
 
 export const TOOL_NAME = "dnd";
@@ -54,7 +56,7 @@ export function toCommand(params: DndParams, here: Here): ActorCommand {
 			return { send: { to, message: outgoing(need("message")) } };
 		}
 		case "list":
-			throw new Error("todo");
+			return { list: listFilter(params, here.cwd) };
 		case "free":
 			return { free: need("target") };
 		case "resume":
@@ -64,6 +66,14 @@ export function toCommand(params: DndParams, here: Here): ActorCommand {
 		case "close":
 			return { close: need("target") };
 	}
+}
+
+/** The filters given, blank ones dropped and a relative folder taken from `cwd`. */
+export function listFilter({ cwd, name, status, under }: ListFilter, here: string): ListFilter {
+	const given = (value: string | undefined) => value?.trim() || undefined;
+	const folder = given(cwd);
+	const filter = { cwd: folder && path.resolve(here, folder), name: given(name), status, under: given(under) };
+	return Object.fromEntries(Object.entries(filter).filter(([, value]) => value !== undefined)) as ListFilter;
 }
 
 function caps(params: DndParams): Caps {

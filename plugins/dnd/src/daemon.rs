@@ -151,14 +151,23 @@ impl<H: Host> Daemon<H> {
 impl<H: Host> Daemon<H> {
     /// The actors every filter admits, `under` resolved to its subtree.
     fn list(&mut self, filter: &Filter) -> Result<Response, Refusal> {
-        if *filter != Filter::default() {
-            todo!("filter by {filter:?}")
-        }
+        let subtree = match &filter.under {
+            Some(target) => {
+                let id = self.resolve(target)?;
+                let mut subtree = self.descendants(&id);
+                subtree.push(id);
+                Some(subtree)
+            }
+            None => None,
+        };
+
         let running = self.host.processes();
         Ok(Response::Actors(
             self.state
                 .actors
                 .values()
+                .filter(|actor| filter.admits(actor))
+                .filter(|actor| subtree.as_ref().is_none_or(|ids| ids.contains(actor.id())))
                 .map(|actor| Listed {
                     actor: actor.clone(),
                     processes: running

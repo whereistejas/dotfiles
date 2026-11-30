@@ -19,7 +19,7 @@ use std::str::FromStr;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::actor::{Actor, ActorId, Caps, Name, NameError, SessionFile, Status};
+use crate::actor::{Actor, ActorId, Caps, Name, NameError, Place, SessionFile, Status};
 use crate::message::Outgoing;
 
 /// What the user asks, one command per connection.
@@ -118,7 +118,21 @@ pub struct Filter {
 impl Filter {
     /// Whether the actor passes the filters it answers on its own: `cwd`, `name` and `status`.
     pub fn admits(&self, actor: &Actor) -> bool {
-        todo!("admit {actor:?}")
+        let in_cwd = |cwd: &PathBuf| match actor.place() {
+            Place::Borrowed(dir) => dir.starts_with(cwd),
+            Place::Owned(workspace) => {
+                workspace.dir.starts_with(cwd) || workspace.source.starts_with(cwd)
+            }
+        };
+
+        self.cwd.as_ref().is_none_or(in_cwd)
+            && self
+                .name
+                .as_ref()
+                .is_none_or(|glob| glob.matches(actor.name()))
+            && self
+                .status
+                .is_none_or(|status| status.admits(actor.status()))
     }
 }
 
@@ -135,7 +149,12 @@ pub enum StatusFilter {
 
 impl StatusFilter {
     fn admits(self, status: &Status) -> bool {
-        todo!("admit {status:?}")
+        match self {
+            Self::Live => !status.is_dead(),
+            Self::Running => *status == Status::Running,
+            Self::Idle => *status == Status::Idle,
+            Self::Dead => status.is_dead(),
+        }
     }
 }
 
@@ -147,13 +166,25 @@ pub struct Glob(String);
 
 impl Glob {
     pub fn matches(&self, name: &Name) -> bool {
-        todo!("match {name}")
+        let pattern: Vec<char> = self.0.chars().collect();
+        let name: Vec<char> = name.to_string().chars().collect();
+        matches(&pattern, &name)
     }
 }
 
 impl From<String> for Glob {
     fn from(glob: String) -> Self {
         Self(glob)
+    }
+}
+
+fn matches(pattern: &[char], text: &[char]) -> bool {
+    match pattern.split_first() {
+        None => text.is_empty(),
+        Some(('*', rest)) => (0..=text.len()).any(|skipped| matches(rest, &text[skipped..])),
+        Some((&wanted, rest)) => text.split_first().is_some_and(|(&found, text)| {
+            (wanted == '?' || wanted == found) && matches(rest, text)
+        }),
     }
 }
 

@@ -18,7 +18,7 @@ import { blockReason, type Runner, TEMP_ROOTS } from "./policy.ts";
 import { slashCommand } from "./slash.ts";
 import { summaryOf } from "./summary.ts";
 import { ACTIONS, describe, TOOL_NAME, toCommand } from "./tool.ts";
-import type { ActorId, Envelope, Listed, Supervision } from "./wire.ts";
+import { type ActorId, type Envelope, LIST_STATUSES, type ListFilter, type Listed, type Supervision } from "./wire.ts";
 
 const SOCKET = process.env.DND_SOCKET ?? path.join(os.homedir(), ".local", "state", "dnd", "dnd.sock");
 const DRY_RUN_MS = 30_000;
@@ -101,9 +101,9 @@ export default function (pi: ExtensionAPI) {
 		} else if (line.renamed !== pi.getSessionName()) pi.setSessionName(line.renamed);
 	}
 
-	async function listed(): Promise<Listed[]> {
+	async function listed(filter: ListFilter = {}): Promise<Listed[]> {
 		if (!connection) throw new Error(OFF_DND);
-		const response = await connection.command("list");
+		const response = await connection.command({ list: filter });
 		if (!(typeof response === "object" && "actors" in response)) throw new Error(`dnd answered list with ${JSON.stringify(response)}`);
 		for (const actor of response.actors) names.set(actor.id, actor.name);
 		return response.actors;
@@ -165,7 +165,7 @@ export default function (pi: ExtensionAPI) {
 - adopt: makes a running actor (target) a goblin of this session, under the caps given.
 - free: cuts a goblin (target) loose: it answers to nobody and runs under no policy.
 - send: delivers message to target. To your own goblin it's an instruction; to anyone else it's a request, answered when its run ends. when_busy: steer (default) lands after its current tool call, queue waits for its run to end.
-- resume: reopens a dead or closed actor's session in a new pane, in its workspace added back on the commit it was closed on. peek: its progress so far. list: every actor. close: stops a goblin, ends the processes it started and removes its workspace (its commits stay); it stays listed, closed, so it can be resumed.
+- resume: reopens a dead or closed actor's session in a new pane, in its workspace added back on the commit it was closed on. peek: its progress so far. list: every actor, or only those every filter given admits (cwd, name, status, under). close: stops a goblin, ends the processes it started and removes its workspace (its commits stay); it stays listed, closed, so it can be resumed.
 Reports and replies arrive as messages on their own: after spawn or send, return control or keep working; never sleep or poll for them.`,
 		promptSnippet: "Command other pi sessions through the dnd daemon: spawn, adopt, free, resume, send, peek, list, close",
 		promptGuidelines: [
@@ -178,7 +178,7 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 		],
 		parameters: Type.Object({
 			action: StringEnum(ACTIONS),
-			name: Type.Optional(Type.String({ description: "spawn: the goblin's name, one word, e.g. scout-auth" })),
+			name: Type.Optional(Type.String({ description: "spawn: the goblin's name, one word, e.g. scout-auth; list: a glob its name matches, e.g. scout-*" })),
 			target: Type.Optional(Type.String({ description: "adopt, free, resume, send, peek, close: the actor's name or id" })),
 			task: Type.Optional(Type.String({ description: "spawn: what the goblin should do" })),
 			message: Type.Optional(Type.String({ description: "send: the message" })),
@@ -189,6 +189,9 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 			force_push: Type.Optional(Type.Boolean({ description: "spawn, adopt: let it rewrite remote branches" })),
 			subagents: Type.Optional(Type.Boolean({ description: "spawn, adopt: let it spawn and adopt" })),
 			tools: Type.Optional(Type.Array(Type.String(), { description: "spawn, adopt: the only tools it may call" })),
+			cwd: Type.Optional(Type.String({ description: "list: only actors whose folder, or whose workspace's source repo, is this folder or under it" })),
+			status: Type.Optional(StringEnum(LIST_STATUSES, { description: "list: only actors that are live (not dead), running, idle or dead (exited or closed)" })),
+			under: Type.Optional(Type.String({ description: "list: only this actor (name or id) and its goblins, all the way down" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			if (!connection) throw new Error(OFF_DND);
@@ -204,22 +207,16 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 	});
 
 	pi.registerCommand("dnd", {
-		description: "What each dnd actor is doing, your own tree first; `forget <name>` drops a dead one",
+		description: "What each dnd actor is doing, your own tree first, through `--cwd DIR`, `--name GLOB`, `--status S` and `--under NAME` if given; `forget <name>` drops a dead one",
 		handler: async (args, ctx) => {
+			let actors: Listed[];
 			try {
-				const command = slashCommand(args);
-				if (command) {
+				const command = slashCommand(args, ctx.cwd);
+				if (!("list" in command)) {
 					ctx.ui.notify(`dnd: ${describe(await userCommand(SOCKET, command))}`, "info");
 					return;
 				}
-			} catch (error) {
-				ctx.ui.notify(`dnd: ${(error as Error).message}`, "warning");
-				return;
-			}
-
-			let actors: Listed[];
-			try {
-				actors = await listed();
+				actors = await listed(command.list);
 			} catch (error) {
 				ctx.ui.notify(`dnd: ${(error as Error).message}`, "warning");
 				return;

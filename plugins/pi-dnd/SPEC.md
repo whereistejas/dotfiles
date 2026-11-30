@@ -139,13 +139,19 @@ One action per call, each an `ActorCommand` on the wire; the tool returns the da
 | `adopt`  | `target`         | under the caps given                                                   |
 | `send`   | `target`, `message` | with `when_busy`, default `steer`                                   |
 | `free`, `resume`, `peek`, `close` | `target` |                                                   |
-| `list`   |                  |                                                                        |
+| `list`   |                  | the filters given, all ANDed: `cwd`, `name`, `status`, `under`         |
 
 The caps default to none (`tools: all`); `model` defaults to this session's model and
 thinking level. A fork is written by the extension: the active path up to now, without the
 `dnd` calls, notices, `/dnd` forests, or tool calls left without a result, and without
 signed thinking. It keeps every other delivery, as it keeps the user's messages.
 Each outgoing message gets a fresh UUID as its id.
+
+`list` shows only the actors every filter given admits: `cwd`, those whose folder, or whose
+workspace's source repo, is that folder or under it (a relative one is taken from this
+session's folder); `name`, a glob over names where `*` matches any run of characters and `?`
+any one; `status`, `live` (not dead), `running`, `idle` or `dead` (exited or closed); and
+`under`, an actor and its goblins, all the way down, by name or id. Blank ones are dropped.
 
 ## The footer and `/dnd`
 
@@ -155,15 +161,16 @@ away. The extension asks `list` again on every connect, after its own `spawn`, `
 `free` and `adopt`, when a goblin's report or down arrives, and every 10 s for changes made
 elsewhere.
 
-`/dnd` shows the forest `list` returns in the transcript, as a `dnd-forest` entry that pi
-renders but never sends to the model. Each live actor gets a line of aligned columns: its
-name behind its place in the tree (`├─ ` and `└─ ` under its parent, `│  ` carrying deeper
+`/dnd [--cwd DIR] [--name GLOB] [--status S] [--under NAME]` shows the forest `list`
+returns through those filters, as the tool takes them, in the transcript, as a `dnd-forest`
+entry that pi renders but never sends to the model. Each live actor gets a line of aligned
+columns: its name behind its place in the tree (`├─ ` and `└─ ` under its parent, `│  ` carrying deeper
 levels) and ⚫ for a root or 🔴 for a goblin; its status, running in the theme's success
 colour, starting in its warning colour, idle plain; its folder's basename; and what it's
 doing, then `· N bg` when it has background processes. The tree and the branch holding this
 actor come first, and a goblin whose parent isn't live is a root of its own. Every dead
-actor, a closed one too, folds into one dimmed line at the bottom, `N dead: name, name, …`, naming as many as
-fit. No line is wider than the width pi renders it at: what an actor is doing is cut first,
+actor, a closed one too, folds into one dimmed line at the bottom, `N dead: name, name, …`,
+naming as many as fit. No line is wider than the width pi renders it at: what an actor is doing is cut first,
 with `…`, then the columns.
 
 What an actor is doing is the newest `window-title` summary in its session file, or else
