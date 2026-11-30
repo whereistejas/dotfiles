@@ -3,14 +3,16 @@
 //! Every actor's window sits in its root's Rex session. A root opens in a new session labelled
 //! with its name; a goblin opens as a new window in its parent's session, without taking focus.
 //! An adopt or a free moves the window to its new root's session with [`Terminals::rehome`].
+//! A window's tab is labelled with the actor's name, marked `⚫` for a root and `🔴` for a goblin:
+//! at launch, on rehome, and through [`Terminals::label`] for a pi dnd didn't launch.
 //! Rex keeps a session that has lost its last window, so stopping or moving a window ends the
 //! session it leaves empty.
 //!
 //! ```text
-//!   session "orc" ─┬─ window: orc's pi
-//!                  ├─ window: goblin's pi
-//!                  └─ window: goblin's goblin's pi
-//!   session "root" ── window: root's pi
+//!   session "orc" ─┬─ tab "⚫ orc": orc's pi
+//!                  ├─ tab "🔴 goblin": goblin's pi
+//!                  └─ tab "🔴 grandgoblin": goblin's goblin's pi
+//!   session "root" ── tab "⚫ root": root's pi
 //! ```
 //!
 //! pi runs directly (`--shell=none`), so its pane closes when it exits, and Rex's own session
@@ -96,18 +98,27 @@ impl Terminals for RexTerminals {
             Some(near) => self.placed(near)?.session,
             None => self.new_session(name)?,
         };
-        if to == from.session {
-            return Ok(());
+        if to != from.session {
+            let moved = self.rex(transfer_args(&from, &to));
+            self.end_if_empty(&from.session)?;
+            self.end_if_empty(&to)?;
+            moved?;
         }
 
-        let moved = self.rex(transfer_args(&from, &to));
-        self.end_if_empty(&from.session)?;
-        self.end_if_empty(&to)?;
-        moved.map(drop).map_err(HostError::from)
+        let placed = Placed {
+            session: to,
+            window: from.window,
+        };
+        self.relabel(&placed, name, near)
     }
 
     fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
-        todo!()
+        // A label is cosmetic, so a pane outside Rex just keeps its own.
+        let Ok(block) = block(pane) else {
+            return Ok(());
+        };
+        let placed = self.placed(block)?;
+        self.relabel(&placed, name, near)
     }
 }
 
@@ -131,6 +142,11 @@ impl RexTerminals {
 
     fn placed(&self, block: &str) -> Result<Placed, HostError> {
         inspected(&self.rex(["block", "inspect", "-s", block, block, "--json"])?)
+    }
+
+    fn relabel(&self, placed: &Placed, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
+        self.rex(label_args(placed, &tab_label(name, near)))?;
+        Ok(())
     }
 
     fn new_session(&self, name: &Name) -> Result<String, HostError> {
@@ -173,7 +189,27 @@ struct Placed {
 /// The arguments to `rex` that launch pi in a new window of `session`, which a block's full id
 /// names too, with the window labelled for the actor's role.
 fn run_args(launch: &Launch, session: &str, socket: &Path) -> Vec<OsString> {
-    todo!()
+    let mut args: Vec<OsString> = ["window", "new"].map(OsString::from).into();
+    args.push(OsString::from(tab_label(
+        &launch.name,
+        launch.near.as_ref(),
+    )));
+    args.extend(["--json", "--shell=none", "--focus=false"].map(OsString::from));
+    args.extend([OsString::from("-c"), launch.cwd.clone().into_os_string()]);
+    args.extend(["-s", session].map(OsString::from));
+
+    args.extend(["--", "env"].map(OsString::from));
+    let mut socket_var = OsString::from("DND_SOCKET=");
+    socket_var.push(socket);
+    args.push(socket_var);
+    args.extend(["pi", "--session"].map(OsString::from));
+    args.push(PathBuf::from(launch.session.clone()).into_os_string());
+
+    if let Some(model) = &launch.model {
+        args.extend([OsString::from("--model"), OsString::from(model.to_string())]);
+    }
+
+    args
 }
 
 /// The arguments to `rex` that make an empty session labelled with an actor's name.
@@ -187,12 +223,25 @@ fn create_args(name: &Name) -> Vec<OsString> {
 /// The label of an actor's tab: its name, marked ⚫ for a root and 🔴 for a goblin of the parent
 /// whose pane is `near`.
 fn tab_label(name: &Name, near: Option<&Pane>) -> String {
-    todo!()
+    match near {
+        None => format!("⚫ {name}"),
+        Some(_) => format!("🔴 {name}"),
+    }
 }
 
 /// The arguments to `rex` that label the window a block sits in.
 fn label_args(placed: &Placed, label: &str) -> Vec<OsString> {
-    todo!()
+    let label = json!({ "window_id": placed.window, "label": label }).to_string();
+    [
+        "api",
+        "call",
+        "-s",
+        &placed.session,
+        "session.set_window_label",
+        &label,
+    ]
+    .map(OsString::from)
+    .into()
 }
 
 /// The arguments to `rex` that move a window to another session.
@@ -215,15 +264,15 @@ struct Made {
     block_ids: Vec<String>,
 }
 
-/// The pane `rex run --json` reports it made.
+/// The pane `rex window new --json` reports it made.
 fn launched(stdout: &[u8]) -> Result<Pane, HostError> {
     let made: Made = serde_json::from_slice(stdout)
-        .map_err(|error| HostError(format!("rex run printed no blocks: {error}")))?;
+        .map_err(|error| HostError(format!("rex printed no blocks: {error}")))?;
     let block = made
         .block_ids
         .into_iter()
         .next()
-        .ok_or_else(|| HostError("rex run made no block".to_owned()))?;
+        .ok_or_else(|| HostError("rex made no block".to_owned()))?;
 
     format!("{ADAPTER}:{block}")
         .parse()
@@ -419,10 +468,7 @@ mod tests {
         ];
 
         for (case, near, expected) in cases {
-            assert_eq!(
-                (case, tab_label(&name, near).as_str()),
-                (case, expected)
-            );
+            assert_eq!((case, tab_label(&name, near).as_str()), (case, expected));
         }
     }
 

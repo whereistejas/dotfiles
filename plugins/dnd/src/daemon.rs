@@ -325,6 +325,7 @@ impl<H: Host> Daemon<H> {
             if let Some(renamed) = &free.renamed {
                 self.host.push(&id, DaemonLine::Renamed(renamed.clone()));
             }
+            self.host.label(&pane, &free.name, None);
             let actor = Actor::new(
                 id,
                 free.name,

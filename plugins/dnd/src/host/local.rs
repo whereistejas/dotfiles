@@ -73,7 +73,9 @@ impl<T: Terminals> Host for LocalHost<T> {
     }
 
     fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) {
-        todo!()
+        if let Err(error) = self.terminals.label(pane, name, near) {
+            eprintln!("dnd: the tab of {name} wasn't labelled: {error}");
+        }
     }
 
     fn peek(&mut self, session: &SessionFile) -> Result<String, HostError> {

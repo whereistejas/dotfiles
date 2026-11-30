@@ -5,7 +5,7 @@
 //! (`rex:…`) and refuses a pane another adapter wrote.
 //!
 //! ```text
-//!   Host ──▶ Terminals ──▶ rex run … -- pi --session …
+//!   Host ──▶ Terminals ──▶ rex window new … -- pi --session …
 //!                     └──▶ (nvim, …)
 //! ```
 
