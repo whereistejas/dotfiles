@@ -2148,4 +2148,30 @@ pub(crate) mod tests {
             ("a resumed goblin", Some(pane(&orc)))
         );
     }
+
+    #[test]
+    fn a_refusal_names_an_actor_by_its_plain_id() {
+        let id = ActorId::from(Uuid::from_u128(1));
+        let cases = [
+            (
+                "no such actor",
+                Refusal::NoSuchActor(Target::Id(id)),
+                "no actor has the id 00000000-0000-0000-0000-000000000001",
+            ),
+            (
+                "dead",
+                Refusal::Dead(id),
+                "actor 00000000-0000-0000-0000-000000000001 is dead; resume it first",
+            ),
+            (
+                "alive",
+                Refusal::Alive(id),
+                "actor 00000000-0000-0000-0000-000000000001 is still running",
+            ),
+        ];
+
+        for (case, refusal, expected) in cases {
+            assert_eq!((case, refusal.to_string()), (case, expected.to_owned()));
+        }
+    }
 }
