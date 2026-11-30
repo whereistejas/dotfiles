@@ -5,7 +5,7 @@
 export DOTFILES="$HOME/build/dotfiles"
 [ -d /opt/dotfiles ] && DOTFILES=/opt/dotfiles
 
-# Ghostty integration must run first; Homebrew gets lowest PATH priority.
+# macOS setup runs first, so Homebrew gets the lowest PATH priority.
 [[ "$OSTYPE" == darwin* ]] && [ -f "$DOTFILES/bashrc.macos" ] && source "$DOTFILES/bashrc.macos"
 
 # Dev container: Nix toolchain profile (sshd login shells don't inherit ENV).

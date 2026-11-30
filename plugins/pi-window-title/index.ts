@@ -1,7 +1,7 @@
 /**
  * Window-title extension.
  *
- * Sets the terminal (Ghostty) window title to a short, Haiku-generated
+ * Sets the terminal window title to a short, Haiku-generated
  * summary of what the current session is working on. Shows a braille
  * spinner while the agent is running, then refreshes the summary when
  * the full agent run settles. The summary is saved in the session, so a resumed

@@ -6,8 +6,7 @@ Configuration files for macOS, managed with [Jujutsu](https://martinvonz.github.
 
 ### Terminal & Shell
 
-- [Ghostty](https://ghostty.org/) — terminal emulator
-- Rex — terminal that pi sessions and dnd goblins run in (`config/rex/init.lua`)
+- Rex — terminal emulator, which pi sessions and dnd goblins run in (`config/rex/init.lua`)
 - Bash — shell (vi mode, readline customizations in `inputrc`)
 - [Berkeley Mono](https://berkeleygraphics.com/typefaces/berkeley-mono/) — terminal font
 

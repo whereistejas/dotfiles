@@ -42,13 +42,7 @@ merge-tool-edits-conflict-markers = true
 [ui]
 paginate = "auto"
 pager = ["less", "-FRX"]
-# difftastic only emits the 16 ANSI colors, so it picks up Ghostty's "Gruvbox
-# Light" palette. Leave --background at its default (dark): that makes difft use
-# the *bright* ANSI slots, which this palette maps to gruvbox's faded accents
-# (#9d0006 / #79740e / #b57614 / #076678 ...) -- exactly the colors gruvbox.nvim
-# uses with background=light. Passing --background=light would switch difft to
-# the regular slots (neutral #cc241d / #98971a / #d79921), which are gruvbox's
-# dark-mode accents and wash out on the #fbf1c7 background.
+# difftastic emits only the 16 ANSI colors, so it follows the terminal's palette.
 diff-formatter = ["difft", "--color=always", "$left", "$right"]
 diff-editor = "nvimdiff"
 merge-editor = "mergiraf"

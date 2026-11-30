@@ -36,7 +36,7 @@ if vim.env.SSH_TTY then
 		paste = { ["+"] = local_paste, ["*"] = local_paste },
 	}
 end
--- Neovide: Option sends <M-…> (Ghostty's macos-option-as-alt). Set unconditionally:
+-- Neovide: Option sends <M-…>. Set unconditionally:
 -- an nvim that Neovide attaches to later never saw g:neovide at startup.
 vim.g.neovide_input_macos_option_key_is_meta = "both"
 vim.opt.signcolumn = "yes"
@@ -1013,7 +1013,7 @@ vim.env.VISUAL = vim.fs.joinpath(
 	"nvim-wait"
 )
 
--- :terminal drops kitty graphics, but pi sees the Ghostty variables leak through
+-- :terminal drops kitty graphics, but pi sees the outer terminal's variables leak through
 -- and reserves rows for images that never draw. Make it fall back to text.
 vim.env.PI_IMAGE_PROTOCOL = "none"
 

@@ -1,10 +1,5 @@
 # macOS-only setup, sourced from the top of bashrc on Darwin.
 
-# Ghostty shell integration — must run before anything else.
-if [ -n "${GHOSTTY_RESOURCES_DIR}" ]; then
-    builtin source "${GHOSTTY_RESOURCES_DIR}/shell-integration/bash/ghostty.bash"
-fi
-
 # PATH — platform tools (lowest priority; .bashrc prepends user tools after)
 export PATH="/opt/homebrew/bin:$PATH"
 export PATH="$HOME/build/toolkit/ai/bin:$PATH"
