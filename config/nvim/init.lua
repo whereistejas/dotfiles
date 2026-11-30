@@ -1092,6 +1092,25 @@ vim.keymap.set("n", "<space>c", function() Snacks.explorer({ cwd = vim.fn.expand
 	{ desc = "File explorer (current file dir)" })
 vim.keymap.set("n", "<space>e", sidebar_toggle, { desc = "Sidebar: files and symbols" })
 
+local function sidebar_symbols_win()
+	for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+		local t = vim.w[win].trouble
+		if t and t.mode == "symbols" and t.position == "left" then return win end
+	end
+end
+
+local function sidebar_symbols()
+	local win = sidebar_symbols_win()
+	if win then return vim.api.nvim_set_current_win(win) end
+
+	require("edgy").open("left")
+	vim.schedule(function()
+		local opened = sidebar_symbols_win()
+		if opened then vim.api.nvim_set_current_win(opened) end
+	end)
+end
+vim.keymap.set("n", "<space>s", sidebar_symbols, { desc = "Sidebar: focus symbols" })
+
 -- Layout
 vim.keymap.set("n", "<space>g", "<cmd>Goyo<CR>", { desc = "Toggle centered layout" })
 
