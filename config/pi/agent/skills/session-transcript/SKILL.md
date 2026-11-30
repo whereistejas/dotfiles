@@ -1,6 +1,6 @@
 ---
 name: session-transcript
-description: Read PAST pi session transcripts in compact form with a Rust CLI that is not on PATH: run it as `cargo run -q --offline --manifest-path ~/.pi/agent/skills/session-transcript/scripts/pi-transcript/Cargo.toml -- read ID` (or `-- find --id ID`), never as a bare `pi-transcript`. Finds sessions under ~/.pi/agent/sessions by id, cwd or date, and renders one as short Markdown (thinking summarised, tool calls digested, tool results dropped, base64 stripped). Use when reconstructing what happened in an earlier session — notably from the `worklog` skill — instead of reading the raw multi-megabyte JSONL.
+description: Read PAST pi session transcripts in compact form with a Rust CLI that is not on PATH: run it as `cargo run -q --offline --manifest-path ~/.pi/agent/skills/session-transcript/scripts/pi-transcript/Cargo.toml -- read ID` (or `-- find --id ID`), never as a bare `pi-transcript`. Finds sessions under ~/.pi/agent/sessions by id, cwd or date, and renders one as short Markdown (thinking summarised, tool calls digested, tool results dropped, base64 stripped). Use when reconstructing what happened in an earlier session, instead of reading the raw multi-megabyte JSONL.
 ---
 
 # session-transcript
@@ -12,9 +12,6 @@ they cannot be fed to a model directly. `pi-transcript` renders one as
 compact Markdown — typically 3–25× smaller — keeping user turns,
 assistant text, a one-line digest per tool call, and the session-shape
 markers (model changes, compactions, branch summaries).
-
-Primary consumer: the `worklog` skill, when it has to reconstruct a past
-session in order to write the log for it.
 
 ## Script cheatsheet
 
