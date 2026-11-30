@@ -10,7 +10,7 @@
 //! - [`host`]: the trait behind which the daemon reaches jj, terminals and connected pis, and
 //!   [`host::local::LocalHost`], the one the binary runs with.
 //! - [`store`]: the port, and its adapters, that keep the daemon's state across restarts.
-//! - [`terminal`]: the port, and its adapters, that run actors' pis in terminals.
+//! - [`terminal`]: the port, and its Rex adapter, that run actors' pis in Rex blocks.
 //! - [`server`]: the socket the binary serves, its connections and the lines on them.
 //!
 //! ```text

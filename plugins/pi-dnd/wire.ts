@@ -11,7 +11,7 @@ export interface Hello {
 	name: string;
 	session: string;
 	cwd: string;
-	/** `<adapter>:<handle>`, like `rex:block:01a2…` or `nvim:/run/orc.pipe`. */
+	/** The Rex block pi runs in, as `rex:<block id>`, like `rex:block:01a2…`. */
 	pane: string;
 	/** pi's process, so the daemon finds what runs under it. */
 	pid: number;

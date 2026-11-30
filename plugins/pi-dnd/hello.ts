@@ -1,10 +1,8 @@
 import path from "node:path";
 
-/** The pane this pi runs in, as the daemon's terminal adapters name it, if it runs in one they know. */
+/** The pane this pi runs in, as the daemon names it: its Rex block, if it runs in Rex. */
 export function paneOf(env: NodeJS.ProcessEnv): string | undefined {
-	if (env.REX_BLOCK) return `rex:${env.REX_BLOCK}`;
-	if (env.NVIM) return `nvim:${env.NVIM}`;
-	return undefined;
+	return env.REX_BLOCK ? `rex:${env.REX_BLOCK}` : undefined;
 }
 
 /**

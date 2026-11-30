@@ -348,27 +348,17 @@ pub struct Workspace {
     pub source: PathBuf,
 }
 
-/// Where an actor's pi runs, as the terminal adapter that made it writes it:
-/// `<adapter>:<handle>`, like `rex:block:01a2…` or `nvim:/run/orc.pipe`. The daemon only stores it
-/// and hands it back to the adapter, which alone reads the handle.
+/// Where an actor's pi runs: the Rex block of its terminal, written `rex:<block id>`, like
+/// `rex:block:01a2…`. dnd drives Rex only, so a pane anywhere else doesn't parse.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Pane {
-    adapter: String,
-    handle: String,
+    block: String,
 }
 
 impl Pane {
-    pub fn adapter(&self) -> &str {
-        &self.adapter
-    }
-
-    pub fn handle(&self) -> &str {
-        &self.handle
-    }
-
     pub fn block(&self) -> &str {
-        todo!()
+        &self.block
     }
 }
 
@@ -376,12 +366,11 @@ impl FromStr for Pane {
     type Err = PaneError;
 
     fn from_str(pane: &str) -> Result<Self, Self::Err> {
-        match pane.split_once(':') {
-            None | Some(("", _)) => Err(PaneError::NoAdapter),
-            Some((_, "")) => Err(PaneError::NoHandle),
-            Some((adapter, handle)) => Ok(Self {
-                adapter: adapter.to_owned(),
-                handle: handle.to_owned(),
+        match pane.strip_prefix("rex:") {
+            None => Err(PaneError::NotRex),
+            Some("") => Err(PaneError::NoBlock),
+            Some(block) => Ok(Self {
+                block: block.to_owned(),
             }),
         }
     }
@@ -397,14 +386,12 @@ impl TryFrom<String> for Pane {
 
 impl From<Pane> for String {
     fn from(pane: Pane) -> Self {
-        format!("{}:{}", pane.adapter, pane.handle)
+        format!("rex:{}", pane.block)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneError {
-    NoAdapter,
-    NoHandle,
     NotRex,
     NoBlock,
 }
@@ -412,8 +399,6 @@ pub enum PaneError {
 impl Display for PaneError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoAdapter => f.write_str("needs an adapter before a colon, as in rex:block:…"),
-            Self::NoHandle => f.write_str("needs a handle after its adapter"),
             Self::NotRex => f.write_str("isn't a Rex block, as in rex:block:…"),
             Self::NoBlock => f.write_str("needs a block id after rex:"),
         }

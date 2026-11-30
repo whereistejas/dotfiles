@@ -19,7 +19,7 @@ import type { ActorId, Listed, Supervision } from "./wire.ts";
 
 const SOCKET = process.env.DND_SOCKET ?? path.join(os.homedir(), ".local", "state", "dnd", "dnd.sock");
 const DRY_RUN_MS = 30_000;
-const OFF_DND = "dnd needs a saved session running in a Rex block or a Neovim terminal";
+const OFF_DND = "dnd needs a saved session running in a Rex block";
 /** The footer status's key, and how often it catches up with goblins changed elsewhere. */
 const STATUS = "dnd";
 const STATUS_MS = 10_000;

@@ -1,4 +1,4 @@
-//! [`Terminals`] in Rex blocks, through the `rex` CLI. A pane is `rex:<block id>`.
+//! [`Terminals`] in Rex blocks, through the `rex` CLI. A [`Pane`] is the block pi runs in.
 //!
 //! Every actor's window sits in its root's Rex session. A root opens in a new session labelled
 //! with its name; a goblin opens as a new window in its parent's session, without taking focus.
@@ -35,8 +35,6 @@ use crate::host::{HostError, Launch};
 
 use super::Terminals;
 
-const ADAPTER: &str = "rex";
-
 pub struct RexTerminals {
     /// The `rex` binary.
     rex: PathBuf,
@@ -52,8 +50,8 @@ impl RexTerminals {
 
 impl Terminals for RexTerminals {
     fn launch(&mut self, launch: &Launch) -> Result<Pane, HostError> {
-        if let Some(near) = launch.near.as_ref().and_then(|near| block(near).ok()) {
-            return launched(&self.rex(run_args(launch, near, &self.env))?);
+        if let Some(near) = &launch.near {
+            return launched(&self.rex(run_args(launch, near.block(), &self.env))?);
         }
 
         let session = self.new_session(&launch.name)?;
@@ -68,7 +66,7 @@ impl Terminals for RexTerminals {
     }
 
     fn stop(&mut self, pane: &Pane) -> Result<(), HostError> {
-        let block = block(pane)?;
+        let block = pane.block();
         let stdout = match self.rex(["block", "inspect", "-s", block, block, "--json"]) {
             Ok(stdout) => stdout,
             Err(Failure::Said(said)) if gone(&said) => return Ok(()),
@@ -81,7 +79,7 @@ impl Terminals for RexTerminals {
     }
 
     fn alive(&self, pane: &Pane) -> Result<bool, HostError> {
-        let block = block(pane)?;
+        let block = pane.block();
         match self.rex(["block", "call", "-s", block, "-b", block, "process"]) {
             Ok(stdout) => running(&stdout),
             Err(Failure::Said(said)) if gone(&said) => Ok(false),
@@ -90,13 +88,9 @@ impl Terminals for RexTerminals {
     }
 
     fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
-        // Where a window sits is cosmetic, so a pane outside Rex just stays where it is.
-        let Ok(moving) = block(pane) else {
-            return Ok(());
-        };
-        let from = self.placed(moving)?;
-        let to = match near.and_then(|near| block(near).ok()) {
-            Some(near) => self.placed(near)?.session,
+        let from = self.placed(pane.block())?;
+        let to = match near {
+            Some(near) => self.placed(near.block())?.session,
             None => self.new_session(name)?,
         };
         if to != from.session {
@@ -114,11 +108,7 @@ impl Terminals for RexTerminals {
     }
 
     fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
-        // A label is cosmetic, so a pane outside Rex just keeps its own.
-        let Ok(block) = block(pane) else {
-            return Ok(());
-        };
-        let placed = self.placed(block)?;
+        let placed = self.placed(pane.block())?;
         self.relabel(&placed, name, near)
     }
 }
@@ -278,7 +268,7 @@ fn launched(stdout: &[u8]) -> Result<Pane, HostError> {
         .next()
         .ok_or_else(|| HostError("rex made no block".to_owned()))?;
 
-    format!("{ADAPTER}:{block}")
+    format!("rex:{block}")
         .parse()
         .map_err(|error| HostError(format!("rex made an unusable block {block:?}: {error}")))
 }
@@ -349,16 +339,6 @@ fn gone(said: &str) -> bool {
     said.starts_with("Error: block target ") && said.contains(" not found")
 }
 
-/// The block a pane names, if this adapter wrote it.
-fn block(pane: &Pane) -> Result<&str, HostError> {
-    match pane.adapter() {
-        ADAPTER => Ok(pane.handle()),
-        other => Err(HostError(format!(
-            "the rex adapter can't act on a {other} pane"
-        ))),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -380,8 +360,7 @@ mod tests {
     const OTHER_SESSION: &str = "session:01a22314-f618-7839-93c9-892dbf4cfcef";
 
     fn pane(text: &str) -> Pane {
-        text.parse()
-            .expect("test panes are Rex blocks")
+        text.parse().expect("test panes are Rex blocks")
     }
 
     fn launch(model: Option<&str>, near: Option<Pane>) -> Launch {
