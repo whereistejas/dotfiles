@@ -7,6 +7,7 @@ Configuration files for macOS, managed with [Jujutsu](https://martinvonz.github.
 ### Terminal & Shell
 
 - [Ghostty](https://ghostty.org/) — terminal emulator
+- Rex — terminal that pi sessions and dnd goblins run in (`config/rex/init.lua`)
 - Bash — shell (vi mode, readline customizations in `inputrc`)
 - [Berkeley Mono](https://berkeleygraphics.com/typefaces/berkeley-mono/) — terminal font
 
@@ -36,7 +37,6 @@ Configuration files for macOS, managed with [Jujutsu](https://martinvonz.github.
 - [bat](https://github.com/sharkdp/bat) — cat replacement
 - [eza](https://eza.rocks/) — ls replacement
 - [autojump](https://github.com/wting/autojump) — directory navigation
-- [fortune](https://formulae.brew.sh/formula/fortune) + [cowsay](https://formulae.brew.sh/formula/cowsay)
 
 ### Languages & Runtimes
 
@@ -48,7 +48,22 @@ Configuration files for macOS, managed with [Jujutsu](https://martinvonz.github.
 ### Apps
 
 - [Raycast](https://www.raycast.com/) — launcher
-- [pi](https://github.com/earendil-works/pi) — AI coding agent
+- [pi](https://github.com/earendil-works/pi) — AI coding agent (`config/pi/agent`)
+
+## Plugins
+
+Local Neovim plugins, pi extensions and the dnd daemon live in `plugins/`. `plugins/CLAUDE.md`
+covers their shared rules and how to test them.
+
+- `jumanji.nvim` — jj UI for Neovim: log views, file contents and diffs at a revision,
+  annotate, a picker and the `:J` command
+- `dnd` — daemon that runs pi sessions as Orcs and goblins in Rex, routes messages between
+  them and gives each goblin its own jj workspace (a launchd agent,
+  `config/launchd/xyz.whereistejas.dnd.plist`)
+- `pi-dnd` — pi extension that makes a session a dnd actor and adds the `dnd` tool and `/dnd`
+- `pi-mention` — `@` completion for jj bookmarks and commits, Neovim LSP symbols and dnd actors
+- `pi-minimal-footer` — one-line pi footer: repo, jj change, session, statuses and tokens
+- `pi-window-title` — sets the terminal title to a short summary of the pi session
 
 ## Neovim Dependencies
 
