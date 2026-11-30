@@ -2,9 +2,10 @@
 
 Adds `@` autocomplete for jj bookmarks and commits, merged with pi's file
 completion, `@@` autocomplete for LSP symbols from the servery Neovim sessions,
-and the session's pi-branch goblins (`@gg:`, and first under `@`).
-`goblins.ts` reads them from pi-branch's store, `~/.pi/agent/branches`.
-`@<goblin>@@<query>` looks symbols up in that goblin's workspace.
+and the dnd daemon's live actors but this session (`@gg:`, and first under `@`).
+`actors.ts` asks the daemon for them with `list` on its socket (`$DND_SOCKET`, else
+`~/.local/state/dnd/dnd.sock`); without a daemon there are none.
+`@<actor>@@<query>` looks symbols up in that actor's folder.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`.
 
@@ -18,8 +19,9 @@ Run `node --test`. `index.test.ts` uses a Node module hook to stub `pi-tui`
 and exercises bounded subprocess output and truncation through autocomplete.
 `lsp.test.ts` covers the `@@` logic in `lsp.ts`, which imports nothing from pi.
 `scope.test.ts` covers where `scope.ts` takes symbols from, with a fake `exec`
-and real files in a temporary directory. The goblin tests point `HOME` at a
-temporary directory.
+and real files in a temporary directory. `actors.test.ts` and the actor tests in
+`index.test.ts` run against `fake-dnd.ts` on a temporary socket; every other test
+points `DND_SOCKET` at a missing one, so none asks the user's daemon.
 
 ## Neovim side
 

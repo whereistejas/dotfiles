@@ -17,17 +17,17 @@
  *
  *   @[<path>/]bb:<query>  bookmarks only (of the repo at `<path>`, else the cwd repo).
  *   @[<path>/]ff:<query>  files only, as if `@[<path>/]<query>` had been typed.
- *   @gg:<query>           goblins only: the pi-branch sessions that report to this one, with
- *                         the MR a `goblin-<mr>-<mr-desc>` name points at and their state.
- *                         Selecting one inserts `@<name>` without a trailing space.
- *                         `@<query>` lists them first too.
+ *   @gg:<query>           actors only: the live actors of the dnd daemon but this session,
+ *                         Orcs and goblins alike, marked ⚫ when free and 🔴 when supervised,
+ *                         with the folder each works in. Selecting one inserts `@<name>`
+ *                         without a trailing space. `@<query>` lists them first too.
  *
  *   @@<query>             workspace symbols from the LSP clients whose workspace overlaps the
  *                         cwd, in $NVIM and every other servery session, else from ctags.
  *                         Selecting one inserts `<path>:<line>:<col> (<Container.name>)`, the
  *                         path relative to the cwd. Results are cached per query for 30 seconds.
  *
- *   @<goblin>@@<query>    the same, in that goblin's workspace. Without a client rooted there,
+ *   @<actor>@@<query>     the same, in that actor's folder. Without a client rooted there,
  *                         the cwd's clients answer for the files it left as they are, and
  *                         ctags for the ones it changed.
  *
@@ -62,7 +62,7 @@ import {
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 
-import { type Goblin, goblinsOf } from "./goblins.ts";
+import { type Actor, dndSocket, listActors } from "./actors.ts";
 import { type NvimCall, createCache, extractSymbolQuery, nvimServers, sessionSymbols, symbolRow } from "./lsp.ts";
 import { type Exec, type WorkspaceSymbols, createWorkspaceSymbols } from "./scope.ts";
 
@@ -92,6 +92,7 @@ const ROOT_CACHE_TTL_MS = 30_000;
 // Keeps details aligned with pi's file suggestions (32-col primary column incl. 2-col gap).
 const MIN_TAG_COLUMN = 30;
 const SYMBOL_CACHE_TTL_MS = 30_000;
+const ACTORS_TIMEOUT_MS = 1_000;
 const LUA = join(dirname(fileURLToPath(import.meta.url)), "nvim.lua");
 const DIM = "\x1b[2m";
 const UNDIM = "\x1b[22m";
@@ -129,12 +130,12 @@ type JjToken = {
 	/** Text to filter bookmarks/commits with. */
 	query: string;
 	/** Set by a `bb:`/`ff:`/`gg:` marker; `scope` is the raw text before the marker. */
-	filter?: { kind: "bookmarks" | "files" | "goblins"; scope: string };
+	filter?: { kind: "bookmarks" | "files" | "actors"; scope: string };
 };
 
 // Matches `@<token>` at the cursor, anchored on a whitespace/start boundary
 // (same boundary rule pi uses for `@` file mentions). Explicitly excludes the old
-// `@jj:` format to avoid confusion, and `[@<goblin>]@@` symbol mentions.
+// `@jj:` format to avoid confusion, and `[@<actor>]@@` symbol mentions.
 function extractJjToken(textBeforeCursor: string): JjToken | undefined {
 	const match = textBeforeCursor.match(/(?:^|\s)@(?!jj:|@)([^\s]*)$/);
 	const raw = match?.[1];
@@ -143,7 +144,7 @@ function extractJjToken(textBeforeCursor: string): JjToken | undefined {
 	}
 
 	if (raw.startsWith("gg:")) {
-		return { raw, query: raw.slice(3), filter: { kind: "goblins", scope: "" } };
+		return { raw, query: raw.slice(3), filter: { kind: "actors", scope: "" } };
 	}
 
 	const filtered = raw.match(/^([^:]*\/)?(bb|ff):([^:]*)$/);
@@ -243,30 +244,46 @@ function filterBookmarks(
 	return matched.map((b) => bookmarkToRow(b, pathText));
 }
 
-function goblinToRow(goblin: Goblin): Row {
+/** The dnd daemon's live actors but this session, fetched at most once per `CACHE_TTL_MS`. */
+function createActorStore(sessionFile: string | undefined) {
+	let latest: Actor[] = [];
+	const fetch = createCache(async () => {
+		latest = await listActors(dndSocket(), sessionFile, ACTORS_TIMEOUT_MS);
+		return latest;
+	}, CACHE_TTL_MS);
+
 	return {
-		tag: `@${goblin.name}`,
-		detail: `goblin${goblin.mr === undefined ? "" : ` !${goblin.mr}`} · ${goblin.state} · ${goblin.cwd}`,
+		async list(signal: AbortSignal): Promise<Actor[]> {
+			return (await fetch("", signal)) ?? [];
+		},
+		/** Whether `value` mentions one of the actors offered last. */
+		offered(value: string): boolean {
+			return latest.some((actor) => `@${actor.name}` === value);
+		},
+		/** The folder the actor `name` works in, while it still exists. */
+		async folder(name: string, signal: AbortSignal): Promise<string | undefined> {
+			const folder = (await this.list(signal)).find((actor) => actor.name === name)?.folder;
+			return folder && existsSync(folder) ? folder : undefined;
+		},
 	};
 }
 
-function sessionGoblins(sessionFile: string | undefined): Goblin[] {
-	return sessionFile ? goblinsOf(sessionFile, join(homedir(), ".pi", "agent", "branches")) : [];
+type ActorStore = ReturnType<typeof createActorStore>;
+
+function actorToRow(actor: Actor): Row {
+	return {
+		tag: `@${actor.name}`,
+		detail: `${actor.free ? "⚫" : "🔴"} ${actor.folder}`,
+	};
 }
 
-/** The folder a goblin of this session works in, while it still exists. */
-function goblinFolder(sessionFile: string | undefined, name: string): string | undefined {
-	const folder = sessionGoblins(sessionFile).find((g) => g.name === name)?.cwd;
-	return folder && existsSync(folder) ? folder : undefined;
-}
-
-/** This session's goblins whose name starts with `query`, else that fuzzily match its name or MR. */
-function goblinRows(sessionFile: string | undefined, query: string): Row[] {
-	const goblins = sessionGoblins(sessionFile);
+/** The actors whose name starts with `query`, else that fuzzily match it. */
+async function actorRows(actors: ActorStore, query: string, signal: AbortSignal): Promise<Row[]> {
+	const listed = await actors.list(signal);
 	const q = query.trim();
-	const prefixed = goblins.filter((g) => g.name.startsWith(q.toLowerCase()));
-	const matched = prefixed.length > 0 ? prefixed : fuzzyFilter(goblins, q, (g) => `${g.name} ${g.mr ?? ""}`);
-	return matched.map(goblinToRow);
+	const prefixed = listed.filter((actor) => actor.name.startsWith(q.toLowerCase()));
+	const matched = prefixed.length > 0 ? prefixed : fuzzyFilter(listed, q, (actor) => actor.name);
+	return matched.map(actorToRow);
 }
 
 function filterCommits(commits: Commit[], query: string, pathText: string | undefined): Row[] {
@@ -509,7 +526,7 @@ function loadingRow(token: JjToken, root: string): Row {
 function createCommitProvider(
 	current: AutocompleteProvider,
 	cwd: string,
-	sessionFile: string | undefined,
+	actors: ActorStore,
 	resolveRoot: (dir: string) => Promise<string | undefined>,
 	repos: ReturnType<typeof createRepoStore>,
 ): AutocompleteProvider {
@@ -539,8 +556,8 @@ function createCommitProvider(
 				return finish(files?.items ?? []);
 			}
 
-			if (token.filter?.kind === "goblins") {
-				return finish(rowsToItems(goblinRows(sessionFile, token.query)));
+			if (token.filter?.kind === "actors") {
+				return finish(rowsToItems(await actorRows(actors, token.query, options.signal)));
 			}
 
 			// `@[<path>/]bb:<query>` — bookmarks only, of `<path>`'s repo or the cwd repo.
@@ -608,20 +625,21 @@ function createCommitProvider(
 				}
 			}
 
+			const actorMatches = await actorRows(actors, token.query, options.signal);
 			const fileSuggestions = await delegate();
 			if (options.signal.aborted) {
 				return fileSuggestions;
 			}
 			return finish([
-				...rowsToItems([...goblinRows(sessionFile, token.query), ...repoHint, ...bookmarkRows, ...commitRows]),
+				...rowsToItems([...actorMatches, ...repoHint, ...bookmarkRows, ...commitRows]),
 				...(fileSuggestions?.items ?? []),
 			]);
 		},
 
 		applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
 			// `@<path>:` hints must not get a trailing space; the user keeps typing the id.
-			// Nor must goblins, which a `@@<query>` symbol lookup may follow.
-			if (item.value.endsWith(":") || sessionGoblins(sessionFile).some((g) => `@${g.name}` === item.value)) {
+			// Nor must actors, which a `@@<query>` symbol lookup may follow.
+			if (item.value.endsWith(":") || actors.offered(item.value)) {
 				const line = lines[cursorLine] ?? "";
 				const before = line.slice(0, cursorCol - prefix.length);
 				const after = line.slice(cursorCol);
@@ -665,7 +683,7 @@ function execIn(pi: ExtensionAPI): Exec {
 function createSymbolProvider(
 	current: AutocompleteProvider,
 	cwd: string,
-	sessionFile: string | undefined,
+	actors: ActorStore,
 	lookup: WorkspaceSymbols,
 ): AutocompleteProvider {
 	return {
@@ -674,7 +692,7 @@ function createSymbolProvider(
 			if (token === undefined) {
 				return current.getSuggestions(lines, cursorLine, cursorCol, options);
 			}
-			const scope = token.scope === undefined ? cwd : goblinFolder(sessionFile, token.scope);
+			const scope = token.scope === undefined ? cwd : await actors.folder(token.scope, options.signal);
 			if (!token.query || !scope) {
 				return null;
 			}
@@ -699,7 +717,7 @@ function createSymbolProvider(
 	};
 }
 
-function registerSymbolMentions(pi: ExtensionAPI, ctx: ExtensionContext): void {
+function registerSymbolMentions(pi: ExtensionAPI, ctx: ExtensionContext, actors: ActorStore): void {
 	const server = process.env.NVIM;
 	if (!server) {
 		return;
@@ -717,8 +735,7 @@ function registerSymbolMentions(pi: ExtensionAPI, ctx: ExtensionContext): void {
 		ctx.cwd,
 		SYMBOL_CACHE_TTL_MS,
 	);
-	const sessionFile = ctx.sessionManager.getSessionFile();
-	ctx.ui.addAutocompleteProvider((current) => createSymbolProvider(current, ctx.cwd, sessionFile, lookup));
+	ctx.ui.addAutocompleteProvider((current) => createSymbolProvider(current, ctx.cwd, actors, lookup));
 }
 
 export default function (pi: ExtensionAPI): void {
@@ -728,7 +745,8 @@ export default function (pi: ExtensionAPI): void {
 			return;
 		}
 
-		registerSymbolMentions(pi, ctx);
+		const actors = createActorStore(ctx.sessionManager.getSessionFile());
+		registerSymbolMentions(pi, ctx, actors);
 
 		// Only activate when jj is installed; otherwise every path probe would shell out in vain.
 		const version = await pi.exec("jj", ["--version"], { timeout: 5_000, maxBuffer: MAX_OUTPUT_BYTES }).catch(() => undefined);
@@ -746,7 +764,7 @@ export default function (pi: ExtensionAPI): void {
 		}
 
 		ctx.ui.addAutocompleteProvider((current) =>
-			createCommitProvider(current, ctx.cwd, ctx.sessionManager.getSessionFile(), resolveRoot, repos),
+			createCommitProvider(current, ctx.cwd, actors, resolveRoot, repos),
 		);
 	});
 }

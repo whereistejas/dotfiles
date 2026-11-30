@@ -22,7 +22,7 @@ type SymbolReply = { done: boolean; clients?: number; symbols?: unknown };
 /** Calls a function of `nvim.lua` in the user's Neovim; undefined when that fails. */
 export type NvimCall = (fn: string, args: object, signal: AbortSignal) => Promise<SymbolReply | undefined>;
 
-/** A `[@<scope>]@@<query>` token: `scope` names the goblin whose workspace to search. */
+/** A `[@<scope>]@@<query>` token: `scope` names the actor whose folder to search. */
 export type SymbolQuery = { scope?: string; query: string };
 
 const POLL_MS = 30;
