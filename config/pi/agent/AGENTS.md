@@ -240,7 +240,8 @@ npm global install under nvm. `~/.pi` is a symlink to the dotfiles' `config/pi`,
   alongside it
 - The CLI has an `env node` shebang and the installer's own node
   (`~/.local/share/pi-node`) isn't present, so it runs on the first `node` on `PATH`:
-  Homebrew's `/opt/homebrew/bin/node`
+  nvm's default (`~/.nvm/versions/node/<version>/bin/node`), which `bashrc.macos` puts
+  ahead of Homebrew's
 
 ## Editor / Neovim
 
