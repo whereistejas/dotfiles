@@ -5,7 +5,7 @@
 //! and free. [`Supervision`] is the actor's one edge in the tree: free, or supervised by a parent
 //! under [`Caps`]. Only the child stores the edge, so an Orc's goblins are the actors whose parent
 //! it is. [`Place`] says whether the actor owns its folder as a [`Workspace`] or borrows one, and
-//! [`Status`] tracks its process.
+//! [`Status`] tracks its process, and whether its pi is in a run.
 //!
 //! ```text
 //!            Orc (Free)

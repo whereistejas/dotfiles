@@ -4,7 +4,8 @@
 //! a goblin with the `subagents` cap, adds a child under itself with [`ActorCommand::Spawn`] and
 //! moves another actor under itself with [`ActorCommand::Adopt`]. [`ActorCommand::Free`] cuts the
 //! edge above an actor. Nothing places an actor under someone other than the caller, and the user
-//! never changes an edge. Both name existing actors by a [`Target`].
+//! never changes an edge. Both name existing actors by a [`Target`]. Only the user drops dead
+//! actors from the registry, with [`UserCommand::Forget`].
 //!
 //! A [`Spawn`] says what to start: a [`Context`] (a fork pi wrote, or nothing) in a [`Folder`]
 //! (borrowed, or a new jj workspace).

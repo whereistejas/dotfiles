@@ -3,7 +3,8 @@
 The orchestrator for pi actors: each actor is a pi session, the Rex block its terminal runs in,
 and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
 between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and anything
-that sends a command for the user are its clients, and talk to it over its socket. The crate holds
+that sends a command for the user (such as the extension's `/dnd forget`) are its clients, and
+talk to it over its socket. The crate holds
 the types, the daemon core (`Daemon`), tested against a fake `Host`, the `Store` port with its
 SQLite adapter, the `Terminals` port with its Rex adapter, `LocalHost`, the real `Host`, and the
 socket server (`server.rs`) that `src/main.rs` runs.
