@@ -1,20 +1,22 @@
 if vim.g.loaded_jumanji then return end
 vim.g.loaded_jumanji = true
 
+-- A group to link to, or one to take only the colour of: the parts of a
+-- commit row drop the italics many themes give Comment.
 local function set_highlights()
-	for name, link in pairs({
-		JumanjiGraph = "Comment",
+	for name, spec in pairs({
+		JumanjiGraph = { fg = "NonText" },
 		JumanjiWorkingCopy = "Title",
-		JumanjiChangeIdPrefix = "Special",
-		JumanjiChangeId = "Comment",
-		JumanjiCommitId = "Comment",
-		JumanjiBookmark = "Constant",
+		JumanjiChangeIdPrefix = { fg = "Special", bold = true },
+		JumanjiChangeId = { fg = "Comment" },
+		JumanjiCommitId = { fg = "Function" },
+		JumanjiBookmark = { fg = "Constant", bold = true },
 		JumanjiMergeRequest = "Number",
 		JumanjiWorkspace = "Title",
 		JumanjiConflict = "DiagnosticError",
 		JumanjiDim = "Comment",
-		JumanjiAuthor = "Identifier",
-		JumanjiTimestamp = "Comment",
+		JumanjiAuthor = { fg = "String" },
+		JumanjiTimestamp = { fg = "Comment" },
 		JumanjiFileAdded = "Added",
 		JumanjiFileModified = "Changed",
 		JumanjiFileDeleted = "Removed",
@@ -22,7 +24,12 @@ local function set_highlights()
 		JumanjiCursorBlock = "CursorLine",
 		JumanjiStale = "DiagnosticWarn",
 	}) do
-		vim.api.nvim_set_hl(0, name, { link = link, default = true })
+		if type(spec) == "string" then
+			vim.api.nvim_set_hl(0, name, { link = spec, default = true })
+		else
+			local from = vim.api.nvim_get_hl(0, { name = spec.fg, link = false })
+			vim.api.nvim_set_hl(0, name, { fg = from.fg, ctermfg = from.ctermfg, bold = spec.bold, default = true })
+		end
 	end
 end
 
