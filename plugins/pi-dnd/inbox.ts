@@ -18,7 +18,7 @@ export type Kind = "input" | "request" | "reply" | "report" | "down" | "notice";
 export interface Delivered {
 	id: MessageId;
 	kind: Kind;
-	/** Who it's from: the sender's name as `list` last gave it (its id until then), or for a down the actor that died. */
+	/** Who it's from: the sender's name as its envelope gives it (its id if it doesn't), or for a down the actor that died. */
 	name: string;
 	/** How it ended: `answered` or `cancelled` for a report or reply, the exit for a down. */
 	state?: string;
@@ -107,9 +107,9 @@ export function untagged(content: string): string {
 }
 
 /** The text the model reads for a delivery, and what the transcript shows it by. */
-function render({ id, from, body }: Envelope): { content: string; details: Delivered } {
+function render({ id, from, body, names }: Envelope): { content: string; details: Delivered } {
 	const sender = typeof from === "string" ? from : from.actor;
-	const named = (actor: ActorId) => actor;
+	const named = (actor: ActorId) => names?.[actor] ?? actor;
 	const name = typeof from === "string" ? from : named(from.actor);
 
 	if ("input" in body) return { content: body.input.text, details: { id, kind: "input", name } };

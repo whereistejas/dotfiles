@@ -651,8 +651,8 @@ impl<H: Host> Daemon<H> {
         self.deliver(envelope);
     }
 
-    /// Tracks the envelope and pushes it if its recipient is connected. A message id already
-    /// tracked is not delivered again.
+    /// Names the actors the envelope mentions, tracks it and pushes it if its recipient is
+    /// connected. A message id already tracked is not delivered again.
     fn deliver(&mut self, envelope: Envelope) {
         if self
             .state
@@ -662,6 +662,8 @@ impl<H: Host> Daemon<H> {
         {
             return;
         }
+        let envelope =
+            envelope.named(|id| self.state.actors.get(id).map(|actor| actor.name().clone()));
 
         let to = *envelope.to();
         if self.state.actors.get(&to).is_some_and(Actor::is_connected) {

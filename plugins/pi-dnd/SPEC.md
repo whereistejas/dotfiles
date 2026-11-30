@@ -68,11 +68,10 @@ as a user message. Input and requests are steered or queued as a follow-up by th
 is idle (`triggerTurn`). A notice waits for the next turn.
 
 The transcript draws a delivery the way it draws a tool call. A header names its kind (the
-body's), who it's from and how it ended: the sender's name as `list` last gave it (its id
-until then; `user` or `daemon` when not an actor), or for a down the actor that died; then
-`answered` or `cancelled` for a report or reply, `exit <code>` or `killed` for a down. The
-extension asks `list` before handing a delivery over, so a sender it hasn't seen yet has a
-name. Below the header come the first 5 lines of its text without the tag around it, as
+body's), who it's from and how it ended: the sender's name as the envelope's `names` gives
+it (its id when it doesn't; `user` or `daemon` when not an actor), or for a down the actor
+that died; then `answered` or `cancelled` for a report or reply, `exit <code>` or `killed`
+for a down. The daemon names every actor an envelope mentions as it sends it. Below the header come the first 5 lines of its text without the tag around it, as
 they wrap, and pi's expand key (`app.tools.expand`) shows the whole text as Markdown. The
 message's details keep the id, kind, name and state.
 

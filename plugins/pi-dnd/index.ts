@@ -18,7 +18,7 @@ import { blockReason, type Runner, TEMP_ROOTS } from "./policy.ts";
 import { runSubcommand } from "./slash.ts";
 import { summaryOf } from "./summary.ts";
 import { ACTIONS, describe, TOOL_NAME, toCommand } from "./tool.ts";
-import { type ActorId, type Envelope, LIST_STATUSES, type ListFilter, type Listed, type Supervision } from "./wire.ts";
+import { type ActorId, LIST_STATUSES, type ListFilter, type Listed, type Supervision } from "./wire.ts";
 
 const SOCKET = process.env.DND_SOCKET ?? path.join(os.homedir(), ".local", "state", "dnd", "dnd.sock");
 const DRY_RUN_MS = 30_000;
@@ -49,10 +49,6 @@ export default function (pi: ExtensionAPI) {
 	let me: ActorId | undefined;
 	let ui: ExtensionContext["ui"] | undefined;
 	let statusTimer: NodeJS.Timeout | undefined;
-	/** Actor names as `list` last gave them, for the transcript to show who a delivery is from. */
-	const names = new Map<ActorId, string>();
-	/** Deliveries go to pi in the order they came, each once `list` has named its sender. */
-	let delivering = Promise.resolve();
 
 	pi.on("session_start", (_event, ctx) => {
 		const actor = ctx.sessionManager.getSessionId();
@@ -75,7 +71,7 @@ export default function (pi: ExtensionAPI) {
 		});
 		connection = lines;
 		const host = { sendMessage: pi.sendMessage.bind(pi), isIdle: () => ctx.isIdle() };
-		inbox = new Inbox(host, (line) => lines.send(line), (actor) => names.get(actor));
+		inbox = new Inbox(host, (line) => lines.send(line));
 		me = actor;
 		ui = ctx.ui;
 		statusTimer = setInterval(() => showGoblins(), STATUS_MS);
@@ -92,7 +88,7 @@ export default function (pi: ExtensionAPI) {
 
 	function receive(line: Pushed) {
 		if ("deliver" in line) {
-			deliver(line.deliver);
+			inbox?.deliver(line.deliver);
 			const { body } = line.deliver;
 			if ("report" in body || "down" in body) showGoblins();
 		} else if ("supervision" in line) {
@@ -105,19 +101,7 @@ export default function (pi: ExtensionAPI) {
 		if (!connection) throw new Error(OFF_DND);
 		const response = await connection.command({ list: filter });
 		if (!(typeof response === "object" && "actors" in response)) throw new Error(`dnd answered list with ${JSON.stringify(response)}`);
-		for (const actor of response.actors) names.set(actor.id, actor.name);
 		return response.actors;
-	}
-
-	/** Hands `envelope` to this session's inbox once `list` has named who it's from, unless the session ended meanwhile. */
-	function deliver(envelope: Envelope) {
-		const target = inbox;
-		delivering = delivering
-			.then(() => listed().catch(() => undefined))
-			.then(() => {
-				if (inbox === target) target?.deliver(envelope);
-			})
-			.catch((error: Error) => ui?.notify(`dnd: ${error.message}`, "error"));
 	}
 
 	/** Shows this actor's live goblins in the footer, and nothing while it has none or the daemon is away. */

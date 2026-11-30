@@ -178,8 +178,27 @@ impl Envelope {
     }
 
     /// The envelope naming each actor it mentions that `name_of` knows.
-    pub fn named(self, name_of: impl Fn(&ActorId) -> Option<Name>) -> Self {
-        todo!("{:?}", name_of(&self.to))
+    pub fn named(mut self, name_of: impl Fn(&ActorId) -> Option<Name>) -> Self {
+        let sender = match &self.from {
+            Sender::Actor(id) => Some(id),
+            Sender::User | Sender::Daemon => None,
+        };
+        let subject = match &self.body {
+            Body::Down { actor, .. } => Some(actor),
+            Body::Notice(Notice::Adopted { by }) => Some(by),
+            Body::Input { .. }
+            | Body::Request { .. }
+            | Body::Reply { .. }
+            | Body::Report(_)
+            | Body::Notice(Notice::Freed) => None,
+        };
+
+        self.names = sender
+            .into_iter()
+            .chain(subject)
+            .filter_map(|id| Some((*id, name_of(id)?)))
+            .collect();
+        self
     }
 
     /// An envelope as a [`Store`](crate::store::Store) saved it, after one of the constructors

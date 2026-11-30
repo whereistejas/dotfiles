@@ -164,6 +164,8 @@ struct EnvelopeRow {
     to: ActorId,
     body: Body,
     at: SystemTime,
+    /// Absent from a message saved before envelopes named actors.
+    #[serde(default)]
     names: BTreeMap<ActorId, Name>,
 }
 
