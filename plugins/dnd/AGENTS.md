@@ -41,8 +41,9 @@ its end.
   implementation.
 - `Daemon` reaches the world only through `Host`. Its tests use `FakeHost` in `daemon.rs`,
   which records the calls, and assert on those.
-- `Host`, `Store` and `Terminals` are ports with adapters, so a new backend (a terminal
-  emulator, a database) is a new adapter, not a change to `Daemon`. Every `Store` adapter runs
+- `Host`, `Store` and `Terminals` are ports with adapters, so a new backend (a database) is a
+  new adapter, not a change to `Daemon`. A pane is a Rex block, and Rex is the only terminal:
+  another one would change `Pane` too, not just add an adapter. Every `Store` adapter runs
   the contract tests in `store.rs`: add it to `adapters()` there. A `Terminals` adapter tests its
   pure parts (the arguments it builds, the output it parses), not the program it drives.
 - `Server` handles events, not sockets: its tests feed it `Event`s with a fake `Peer` per
