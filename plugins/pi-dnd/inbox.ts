@@ -1,12 +1,28 @@
-import type { Body, Envelope, Exit, MessageId, Outcome, PiLine, Sender } from "./wire.ts";
+import type { ActorId, Body, Envelope, Exit, MessageId, Outcome, PiLine, Sender } from "./wire.ts";
 
-/** The parts of pi's ExtensionAPI the inbox uses. */
+/** The parts of pi the inbox uses: its ExtensionAPI's `sendMessage`, and its context's `isIdle`. */
 export interface InboxPi {
-	sendUserMessage(text: string, options: { deliverAs: "steer" | "followUp" }): void;
-	sendMessage(message: { customType: string; content: string; display: boolean; details: { id: MessageId } }, options: { triggerTurn: false }): void;
+	sendMessage(message: { customType: string; content: string; display: true; details: Delivered }, options: { triggerTurn: boolean; deliverAs?: "steer" | "followUp" }): void;
+	/** Whether pi runs nothing, so that a message it's handed starts a run instead of waiting in its queue. */
+	isIdle(): boolean;
 }
 
+/** The custom message types deliveries go in as: notices, which forks leave out, and everything else. */
 export const NOTICE_TYPE = "dnd-notice";
+export const MESSAGE_TYPE = "dnd-message";
+
+/** What a delivery is: the kind of its body. */
+export type Kind = "input" | "request" | "reply" | "report" | "down" | "notice";
+
+/** What the transcript shows a delivery by, kept in its custom message's details. */
+export interface Delivered {
+	id: MessageId;
+	kind: Kind;
+	/** Who it's from: the sender's name as `list` last gave it (its id until then), or for a down the actor that died. */
+	name: string;
+	/** How it ended: `answered` or `cancelled` for a report or reply, the exit for a down. */
+	state?: string;
+}
 
 /** The tags around what other actors and the daemon send, so the agent never takes it for the user speaking. */
 export const REPORT_TAG = "goblin-report";
@@ -21,16 +37,18 @@ export const MESSAGE_TAG = "session-message";
 export class Inbox {
 	private readonly pi: InboxPi;
 	private readonly send: (line: PiLine) => void;
+	private readonly nameOf: (actor: ActorId) => string | undefined;
 	/** Every message pi took, since the daemon delivers one again until it hears it was accepted. */
 	private readonly taken = new Set<MessageId>();
-	/** Messages handed to pi that haven't reached the conversation, oldest first. */
-	private readonly unseen: { id: MessageId; text: string }[] = [];
+	/** Messages handed to pi that haven't reached the conversation. */
+	private readonly unseen = new Set<MessageId>();
 	/** Deliveries waiting for a compaction to end, or undefined while pi takes messages. */
 	private held: Envelope[] | undefined;
 
-	constructor(pi: InboxPi, send: (line: PiLine) => void) {
+	constructor(pi: InboxPi, send: (line: PiLine) => void, nameOf: (actor: ActorId) => string | undefined) {
 		this.pi = pi;
 		this.send = send;
+		this.nameOf = nameOf;
 	}
 
 	deliver(envelope: Envelope): void {
@@ -53,19 +71,9 @@ export class Inbox {
 		for (const envelope of waiting) this.handOver(envelope);
 	}
 
-	/** pi ran its input hooks on a message, and queued it if `queued`; otherwise the run it starts may still fail. */
-	input(text: string, queued: boolean): void {
-		const message = this.unseen.find((waiting) => waiting.text === text && !this.taken.has(waiting.id));
-		if (message && queued) this.accept(message.id);
-	}
-
-	/** A user message reached the conversation. */
-	seen(text: string): void {
-		const index = this.unseen.findIndex((message) => message.text === text);
-		if (index < 0) return;
-		const [{ id }] = this.unseen.splice(index, 1);
-		if (!this.taken.has(id)) this.accept(id);
-		this.send({ consumed: id });
+	/** The custom message of the delivery `id` reached the conversation. */
+	seen(_id: MessageId): void {
+		throw new Error("todo");
 	}
 
 	private accept(id: MessageId) {
@@ -73,22 +81,14 @@ export class Inbox {
 		this.send({ accepted: id });
 	}
 
-	private handOver({ id, from, body }: Envelope) {
-		const text = render(from, body);
-		if ("notice" in body) {
-			this.pi.sendMessage({ customType: NOTICE_TYPE, content: text, display: true, details: { id } }, { triggerTurn: false });
-			this.accept(id);
-			return;
-		}
-
-		// A message handed over before and never taken was lost on the way: this hand-over replaces it.
-		const earlier = this.unseen.findIndex((message) => message.id === id);
-		if (earlier >= 0) this.unseen.splice(earlier, 1);
-		this.unseen.push({ id, text });
-
-		const whenBusy = "input" in body ? body.input.when_busy : "request" in body ? body.request.when_busy : "steer";
-		this.pi.sendUserMessage(text, { deliverAs: whenBusy === "queue" ? "followUp" : "steer" });
+	private handOver(_envelope: Envelope) {
+		throw new Error("todo");
 	}
+}
+
+/** A delivery's text without the tag around it, as the transcript shows it. */
+export function untagged(_content: string): string {
+	throw new Error("todo");
 }
 
 function render(from: Sender, body: Body): string {

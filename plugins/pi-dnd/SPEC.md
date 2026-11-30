@@ -59,25 +59,39 @@ every connect while pi isn't idle.
 | `reply`   | `<session-message from="<id>" kind="reply">`, with the transcript | yes         |
 | `report`  | `<goblin-report from="<id>" state="answered\|cancelled">`       | yes           |
 | `down`    | `<goblin-notice actor="<id>">` with the exit code and last output | yes         |
-| `notice`  | `<goblin-notice>` (freed, adopted), as a custom message          | no            |
+| `notice`  | `<goblin-notice>` (freed, adopted)                              | no            |
 
-Input and requests go in with `sendUserMessage`, steered or queued as a follow-up by their
-`when_busy`; replies, reports and downs are steered. A notice is a displayed custom
-message that waits for the next turn.
+Each delivery goes in with `sendMessage` as a displayed custom message: a notice as
+`dnd-notice`, everything else as `dnd-message`. The model reads its text, tags included,
+as a user message. Input and requests are steered or queued as a follow-up by their
+`when_busy`, and replies, reports and downs are steered; each of them starts a run when pi
+is idle (`triggerTurn`). A notice waits for the next turn.
+
+The transcript draws a delivery the way it draws a tool call. A header names its kind (the
+body's), who it's from and how it ended: the sender's name as `list` last gave it (its id
+until then; `user` or `daemon` when not an actor), or for a down the actor that died; then
+`answered` or `cancelled` for a report or reply, `exit <code>` or `killed` for a down. The
+extension asks `list` before handing a delivery over, so a sender it hasn't seen yet has a
+name. Below the header come the first 5 lines of its text without the tag around it, as
+they wrap, and pi's expand key (`app.tools.expand`) shows the whole text as Markdown. The
+message's details keep the id, kind, name and state.
 
 pi acknowledges each delivery, and only once pi has it:
 
-1. `accepted(id)` once pi takes the message. `sendUserMessage` reports no failure to an
-   extension, so the extension watches for it: a message queued behind a running turn is
-   taken when it passes pi's `input` hooks, and one that starts a run when it reaches the
-   conversation, since starting can still fail. A notice is taken as soon as it's sent.
-2. `consumed(id)` when the message reaches the conversation (its `message_start`), which
-   is when the model sees it. A notice starts no turn and is never consumed.
+1. `accepted(id)` once pi takes the message. `sendMessage` reports no failure to an
+   extension, so the extension asks pi whether it's idle as it hands a message over. A
+   busy pi queues the message on the spot, and it's taken then. An idle one starts a run
+   with it, which can still fail, so it's taken when it reaches the conversation. A notice
+   is taken as soon as it's sent.
+2. `consumed(id)` when the message reaches the conversation (the `message_start` of a
+   `dnd-message` whose details carry the id), which is when the model sees it. A notice
+   starts no turn and is never consumed.
 3. `settled(outcome)` on every `agent_settled`, whatever started the run. The daemon
    reports it to the parent and answers with it the requests the run consumed.
 
-pi refuses a message while it compacts, so deliveries wait from `session_before_compact`
-until `session_compact` or `session_compact_failed`, and then go to pi in order. A message
+A message handed to an idle pi while it compacts would start a run beside the compaction,
+so deliveries wait from `session_before_compact` until `session_compact` or
+`session_compact_failed`, and then go to pi in order. A message
 pi never took stays unacked: the daemon delivers it again on the next hello, and the
 extension hands it to pi again. One pi already took is only accepted again.
 
@@ -130,7 +144,7 @@ One action per call, each an `ActorCommand` on the wire; the tool returns the da
 The caps default to none (`tools: all`); `model` defaults to this session's model and
 thinking level. A fork is written by the extension: the active path up to now, without the
 `dnd` calls, notices, `/dnd` forests, or tool calls left without a result, and without
-signed thinking.
+signed thinking. It keeps every other delivery, as it keeps the user's messages.
 Each outgoing message gets a fresh UUID as its id.
 
 ## The footer and `/dnd`

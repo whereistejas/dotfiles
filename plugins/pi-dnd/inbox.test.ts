@@ -1,44 +1,52 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { Inbox, type InboxPi } from "./inbox.ts";
+import { type Delivered, Inbox, type InboxPi, MESSAGE_TYPE, NOTICE_TYPE, untagged } from "./inbox.ts";
 import type { Body, Envelope, PiLine, Sender } from "./wire.ts";
 
 const ORC = "01a20d51-6ee6-715e-835b-c0883aedcaee";
 const GOBLIN = "01a20d51-6ee6-715e-835b-c0883aedcaef";
+const STRANGER = "01a20d51-6ee6-715e-835b-c0883aedcaf0";
+const NAMES = new Map([
+	[ORC, "orc"],
+	[GOBLIN, "scout"],
+]);
 
-type Call = { user: string; deliverAs: string } | { notice: string };
+type Call = { customType: string; content: string; details: Delivered; turn: string };
 
-function fake() {
+/** A pi that queues what it's handed while `busy`, and starts a run with it otherwise. */
+function fake(busy = false) {
 	const calls: Call[] = [];
 	const sent: PiLine[] = [];
 	const pi: InboxPi = {
-		sendUserMessage: (text, { deliverAs }) => calls.push({ user: text, deliverAs }),
-		sendMessage: ({ content }) => calls.push({ notice: content }),
+		sendMessage: ({ customType, content, display, details }, { triggerTurn, deliverAs }) => {
+			assert.equal(display, true);
+			calls.push({ customType, content, details, turn: triggerTurn ? (deliverAs ?? "no mode") : "no turn" });
+		},
+		isIdle: () => !busy,
 	};
-	return { calls, sent, inbox: new Inbox(pi, (line) => sent.push(line)) };
+	return { calls, sent, inbox: new Inbox(pi, (line) => sent.push(line), (actor) => NAMES.get(actor)) };
 }
 
 const envelope = (id: string, body: Body, from: Sender = { actor: ORC }): Envelope => ({ id, from, to: GOBLIN, body, at: { secs_since_epoch: 0, nanos_since_epoch: 0 } });
 
 const answered = { answered: { text: "All green", transcript: "/s/goblin.jsonl" } };
 
-test("the body and its when_busy pick how pi takes a message", () => {
-	const cases: [string, Body, string][] = [
-		["input to steer", { input: { text: "skip the tests", when_busy: "steer" } }, "steer"],
-		["input to queue", { input: { text: "then the docs", when_busy: "queue" } }, "followUp"],
-		["request to queue", { request: { text: "what's left?", when_busy: "queue" } }, "followUp"],
-		["reply", { reply: { re: "m0", outcome: answered } }, "steer"],
-		["report", { report: answered }, "steer"],
-		["down", { down: { actor: GOBLIN, exit: { code: 1, tail: ["panic"] } } }, "steer"],
-		["notice", { notice: "freed" }, "no turn"],
+test("the body and its when_busy pick how pi takes a message, and a notice goes in as its own type", () => {
+	const cases: [string, Body, string, string][] = [
+		["input to steer", { input: { text: "skip the tests", when_busy: "steer" } }, MESSAGE_TYPE, "steer"],
+		["input to queue", { input: { text: "then the docs", when_busy: "queue" } }, MESSAGE_TYPE, "followUp"],
+		["request to queue", { request: { text: "what's left?", when_busy: "queue" } }, MESSAGE_TYPE, "followUp"],
+		["reply", { reply: { re: "m0", outcome: answered } }, MESSAGE_TYPE, "steer"],
+		["report", { report: answered }, MESSAGE_TYPE, "steer"],
+		["down", { down: { actor: GOBLIN, exit: { code: 1, tail: ["panic"] } } }, MESSAGE_TYPE, "steer"],
+		["notice", { notice: "freed" }, NOTICE_TYPE, "no turn"],
 	];
 
-	for (const [name, body, expected] of cases) {
+	for (const [name, body, customType, turn] of cases) {
 		const { calls, inbox } = fake();
 		inbox.deliver(envelope("m1", body));
-		const observed = calls.map((call) => ("user" in call ? call.deliverAs : "no turn"));
-		assert.deepEqual([name, observed], [name, [expected]]);
+		assert.deepEqual([name, calls.map((call) => [call.customType, call.turn])], [name, [[customType, turn]]]);
 	}
 });
 
@@ -56,32 +64,61 @@ test("input reads as the sender wrote it, and what other actors send is tagged a
 	for (const [name, body, expected] of cases) {
 		const { calls, inbox } = fake();
 		inbox.deliver(envelope("m1", body));
-		const text = calls.map((call) => ("user" in call ? call.user : call.notice))[0];
-		assert.match(text, expected, name);
+		assert.match(calls[0].content, expected, name);
 	}
 });
 
-test("a queued message is accepted once pi queues it and consumed once it reaches the conversation", () => {
-	const { calls, sent, inbox } = fake();
-	inbox.deliver(envelope("m1", { request: { text: "what's left?", when_busy: "steer" } }));
-	assert.deepEqual(sent, []);
+test("the transcript shows a message by its kind, who it's from by name, and how it ended", () => {
+	const cases: [string, Body, Sender, Omit<Delivered, "id">][] = [
+		["input from the user", { input: { text: "skip the tests", when_busy: "steer" } }, "user", { kind: "input", name: "user" }],
+		["input from the Orc", { input: { text: "skip the tests", when_busy: "steer" } }, { actor: ORC }, { kind: "input", name: "orc" }],
+		["request", { request: { text: "what's left?", when_busy: "steer" } }, { actor: GOBLIN }, { kind: "request", name: "scout" }],
+		["reply", { reply: { re: "m0", outcome: answered } }, { actor: GOBLIN }, { kind: "reply", name: "scout", state: "answered" }],
+		["report", { report: answered }, { actor: GOBLIN }, { kind: "report", name: "scout", state: "answered" }],
+		["cancelled report", { report: { cancelled: { partial: null } } }, { actor: GOBLIN }, { kind: "report", name: "scout", state: "cancelled" }],
+		["report from an actor list hasn't named", { report: answered }, { actor: STRANGER }, { kind: "report", name: STRANGER, state: "answered" }],
+		["down", { down: { actor: GOBLIN, exit: { code: 1, tail: [] } } }, "daemon", { kind: "down", name: "scout", state: "exit 1" }],
+		["killed", { down: { actor: GOBLIN, exit: { code: null, tail: [] } } }, "daemon", { kind: "down", name: "scout", state: "killed" }],
+		["notice", { notice: "freed" }, "daemon", { kind: "notice", name: "daemon" }],
+	];
 
-	const text = (calls[0] as { user: string }).user;
-	inbox.input(text, true);
+	for (const [name, body, from, expected] of cases) {
+		const { calls, inbox } = fake();
+		inbox.deliver(envelope("m1", body, from));
+		assert.deepEqual([name, calls[0].details], [name, { id: "m1", ...expected }]);
+	}
+});
+
+test("the transcript shows a message's text without the tag around it", () => {
+	const cases: [string, Body, string][] = [
+		["input", { input: { text: "skip the tests", when_busy: "steer" } }, "skip the tests"],
+		["report", { report: answered }, "All green\n\nFull transcript: /s/goblin.jsonl"],
+		["notice", { notice: "freed" }, "You were freed: you answer to nobody now and run under no policy."],
+	];
+
+	for (const [name, body, expected] of cases) {
+		const { calls, inbox } = fake();
+		inbox.deliver(envelope("m1", body));
+		assert.equal(untagged(calls[0].content), expected, name);
+	}
+});
+
+test("a message pi queues behind a run is accepted at once, and consumed once it reaches the conversation", () => {
+	const { sent, inbox } = fake(true);
+	inbox.deliver(envelope("m1", { request: { text: "what's left?", when_busy: "steer" } }));
 	assert.deepEqual(sent, [{ accepted: "m1" }]);
 
-	inbox.seen("something the user typed");
-	inbox.seen(text);
+	inbox.seen("m0");
+	inbox.seen("m1");
 	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }]);
 });
 
 test("a message that starts a run is accepted only once it reaches the conversation, since starting can fail", () => {
-	const { calls, sent, inbox } = fake();
+	const { sent, inbox } = fake();
 	inbox.deliver(envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user"));
-	inbox.input((calls[0] as { user: string }).user, false);
 	assert.deepEqual(sent, []);
 
-	inbox.seen((calls[0] as { user: string }).user);
+	inbox.seen("m1");
 	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }]);
 });
 
@@ -92,13 +129,16 @@ test("a message pi never took stays unacked, and goes to pi again when the daemo
 	inbox.deliver(lost);
 	assert.equal(calls.length, 2);
 	assert.deepEqual(sent, []);
+
+	inbox.seen("m1");
+	inbox.seen("m1");
+	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }]);
 });
 
 test("a message pi took is accepted again when delivered again, not shown twice", () => {
-	const { calls, sent, inbox } = fake();
+	const { calls, sent, inbox } = fake(true);
 	const twice = envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user");
 	inbox.deliver(twice);
-	inbox.input((calls[0] as { user: string }).user, true);
 	inbox.deliver(twice);
 	assert.equal(calls.length, 1);
 	assert.deepEqual(sent, [{ accepted: "m1" }, { accepted: "m1" }]);
@@ -114,7 +154,7 @@ test("while pi compacts, deliveries wait unacked and go to pi once it's done", (
 	assert.deepEqual([calls, sent], [[], []]);
 
 	inbox.release();
-	assert.deepEqual(calls.map((call) => ("user" in call ? "user" : "notice")), ["user", "notice"]);
+	assert.deepEqual(calls.map((call) => call.customType), [MESSAGE_TYPE, NOTICE_TYPE]);
 	assert.deepEqual(sent, [{ accepted: "m2" }]);
 
 	inbox.release();
@@ -122,8 +162,8 @@ test("while pi compacts, deliveries wait unacked and go to pi once it's done", (
 });
 
 test("a notice is accepted at once and never consumed, since it starts no turn", () => {
-	const { calls, sent, inbox } = fake();
+	const { sent, inbox } = fake();
 	inbox.deliver(envelope("m1", { notice: "freed" }, "daemon"));
-	inbox.seen((calls[0] as { notice: string }).notice);
+	inbox.seen("m1");
 	assert.deepEqual(sent, [{ accepted: "m1" }]);
 });
