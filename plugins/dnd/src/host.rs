@@ -54,10 +54,6 @@ pub trait Host {
     /// its own for an actor that became a root.
     fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError>;
 
-    /// Labels an actor's terminal with its name and its role on every hello, so a reconnect or a
-    /// rename relabels it. A label is cosmetic, so a failure only goes to the log.
-    fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>);
-
     /// The processes running now, to find each actor's in with [`Snapshot::of`]. A failure only
     /// goes to the log, and leaves the snapshot empty.
     fn processes(&mut self) -> Snapshot;

@@ -3,16 +3,15 @@
 //! Every actor's window sits in its root's Rex session. A root opens in a new session labelled
 //! with its name; a goblin opens as a new window in its parent's session, without taking focus.
 //! An adopt or a free moves the window to its new root's session with [`Terminals::rehome`].
-//! A window's tab is labelled with the actor's name, marked `⚫` for a root and `🔴` for a goblin:
-//! at launch, on rehome, and through [`Terminals::label`] on every hello.
+//! A window has no label, so its tab shows the title pi sets.
 //! Rex keeps a session that has lost its last window, so stopping or moving a window ends the
 //! session it leaves empty.
 //!
 //! ```text
-//!   session "orc" ─┬─ tab "⚫ orc": orc's pi
-//!                  ├─ tab "🔴 goblin": goblin's pi
-//!                  └─ tab "🔴 grandgoblin": goblin's goblin's pi
-//!   session "root" ── tab "⚫ root": root's pi
+//!   session "orc" ─┬─ tab: orc's pi
+//!                  ├─ tab: goblin's pi
+//!                  └─ tab: goblin's goblin's pi
+//!   session "root" ── tab: root's pi
 //! ```
 //!
 //! pi runs directly (`--shell=none`), so its pane closes when it exits, and Rex's own session
@@ -99,17 +98,7 @@ impl Terminals for RexTerminals {
             self.end_if_empty(&to)?;
             moved?;
         }
-
-        let placed = Placed {
-            session: to,
-            window: from.window,
-        };
-        self.relabel(&placed, name, near)
-    }
-
-    fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
-        let placed = self.placed(pane.block())?;
-        self.relabel(&placed, name, near)
+        Ok(())
     }
 }
 
@@ -133,11 +122,6 @@ impl RexTerminals {
 
     fn placed(&self, block: &str) -> Result<Placed, HostError> {
         inspected(&self.rex(["block", "inspect", "-s", block, block, "--json"])?)
-    }
-
-    fn relabel(&self, placed: &Placed, name: &Name, near: Option<&Pane>) -> Result<(), HostError> {
-        self.rex(label_args(placed, &tab_label(name, near)))?;
-        Ok(())
     }
 
     fn new_session(&self, name: &Name) -> Result<String, HostError> {
@@ -177,15 +161,12 @@ struct Placed {
     window: String,
 }
 
-/// The arguments to `rex` that launch pi in a new window of `session`, which a block's full id
-/// names too, with the window labelled for the actor's role.
+/// The arguments to `rex` that launch pi in a new, unlabelled window of `session`, which a block's
+/// full id names too.
 fn run_args(launch: &Launch, session: &str, env: &[(OsString, OsString)]) -> Vec<OsString> {
-    let mut args: Vec<OsString> = ["window", "new"].map(OsString::from).into();
-    args.push(OsString::from(tab_label(
-        &launch.name,
-        launch.near.as_ref(),
-    )));
-    args.extend(["--json", "--shell=none", "--focus=false"].map(OsString::from));
+    let mut args: Vec<OsString> = ["window", "new", "--json", "--shell=none", "--focus=false"]
+        .map(OsString::from)
+        .into();
     args.extend([OsString::from("-c"), launch.cwd.clone().into_os_string()]);
     args.extend(["-s", session].map(OsString::from));
 
@@ -212,30 +193,6 @@ fn create_args(name: &Name) -> Vec<OsString> {
     ["api", "call", "session.create", &label]
         .map(OsString::from)
         .into()
-}
-
-/// The label of an actor's tab: its name, marked ⚫ for a root and 🔴 for a goblin of the parent
-/// whose pane is `near`.
-fn tab_label(name: &Name, near: Option<&Pane>) -> String {
-    match near {
-        None => format!("⚫ {name}"),
-        Some(_) => format!("🔴 {name}"),
-    }
-}
-
-/// The arguments to `rex` that label the window a block sits in.
-fn label_args(placed: &Placed, label: &str) -> Vec<OsString> {
-    let label = json!({ "window_id": placed.window, "label": label }).to_string();
-    [
-        "api",
-        "call",
-        "-s",
-        &placed.session,
-        "session.set_window_label",
-        &label,
-    ]
-    .map(OsString::from)
-    .into()
 }
 
 /// The arguments to `rex` that move a window to another session.
@@ -350,8 +307,8 @@ mod tests {
     use crate::host::Launch;
 
     use super::{
-        Placed, create_args, created, gone, inspected, label_args, launched, run_args, running,
-        tab_label, transfer_args, windowless,
+        Placed, create_args, created, gone, inspected, launched, run_args, running, transfer_args,
+        windowless,
     };
 
     const BLOCK: &str = "block:01a22267-84c1-7b62-a8a6-5354b73be333";
@@ -380,21 +337,17 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_runs_pi_on_its_session_and_environment_in_a_background_labelled_window() {
-        let window = |label: &str| {
-            [
-                "window",
-                "new",
-                label,
-                "--json",
-                "--shell=none",
-                "--focus=false",
-                "-c",
-                "/code/repo-goblin",
-                "-s",
-            ]
-            .map(str::to_owned)
-        };
+    fn a_launch_runs_pi_on_its_session_and_environment_in_a_background_unlabelled_window() {
+        let window = [
+            "window",
+            "new",
+            "--json",
+            "--shell=none",
+            "--focus=false",
+            "-c",
+            "/code/repo-goblin",
+            "-s",
+        ];
         let socket = [("DND_SOCKET", "/state/dnd.sock")];
         let certificates = [
             ("DND_SOCKET", "/state/dnd.sock"),
@@ -402,8 +355,7 @@ mod tests {
         ];
         let pi = ["pi", "--session", "/sessions/g.jsonl"];
         let near = || Some(pane(&format!("rex:{BLOCK}")));
-        let line = |window: [String; 9], session: &str, env: &[&str], tail: &[&str]| {
-            let window: Vec<&str> = window.iter().map(String::as_str).collect();
+        let line = |session: &str, env: &[&str], tail: &[&str]| {
             args(&[&window[..], &[session, "--", "env"], env, &pi[..], tail].concat())
         };
 
@@ -413,24 +365,14 @@ mod tests {
                 launch(None, None),
                 SESSION,
                 &socket[..],
-                line(
-                    window("⚫ goblin"),
-                    SESSION,
-                    &["DND_SOCKET=/state/dnd.sock"],
-                    &[],
-                ),
+                line(SESSION, &["DND_SOCKET=/state/dnd.sock"], &[]),
             ),
             (
                 "a goblin in the session of its parent's block",
                 launch(None, near()),
                 BLOCK,
                 &socket[..],
-                line(
-                    window("🔴 goblin"),
-                    BLOCK,
-                    &["DND_SOCKET=/state/dnd.sock"],
-                    &[],
-                ),
+                line(BLOCK, &["DND_SOCKET=/state/dnd.sock"], &[]),
             ),
             (
                 "a model",
@@ -438,7 +380,6 @@ mod tests {
                 SESSION,
                 &socket[..],
                 line(
-                    window("⚫ goblin"),
                     SESSION,
                     &["DND_SOCKET=/state/dnd.sock"],
                     &["--model", "anthropic/claude-opus:high"],
@@ -450,7 +391,6 @@ mod tests {
                 SESSION,
                 &certificates[..],
                 line(
-                    window("⚫ goblin"),
                     SESSION,
                     &["DND_SOCKET=/state/dnd.sock", "NODE_EXTRA_CA_CERTS=/ca.pem"],
                     &[],
@@ -465,41 +405,6 @@ mod tests {
                 .collect();
             assert_eq!((case, run_args(&launch, session, &env)), (case, expected));
         }
-    }
-
-    #[test]
-    fn a_tab_is_marked_black_for_a_root_and_red_for_a_goblin() {
-        let name = "orc".parse().expect("no whitespace");
-        let parent = pane(&format!("rex:{BLOCK}"));
-
-        let cases = [
-            ("a root", None, "⚫ orc"),
-            ("a goblin", Some(&parent), "🔴 orc"),
-        ];
-
-        for (case, near, expected) in cases {
-            assert_eq!((case, tab_label(&name, near).as_str()), (case, expected));
-        }
-    }
-
-    #[test]
-    fn a_label_goes_on_the_window_its_block_sits_in() {
-        let placed = Placed {
-            session: SESSION.to_owned(),
-            window: WINDOW.to_owned(),
-        };
-
-        assert_eq!(
-            label_args(&placed, "🔴 goblin"),
-            args(&[
-                "api",
-                "call",
-                "-s",
-                SESSION,
-                "session.set_window_label",
-                &format!(r#"{{"label":"🔴 goblin","window_id":"{WINDOW}"}}"#),
-            ])
-        );
     }
 
     #[test]

@@ -76,12 +76,6 @@ impl<T: Terminals> Host for LocalHost<T> {
         self.terminals.rehome(pane, name, near)
     }
 
-    fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) {
-        if let Err(error) = self.terminals.label(pane, name, near) {
-            eprintln!("dnd: the tab of {name} wasn't labelled: {error}");
-        }
-    }
-
     fn processes(&mut self) -> Snapshot {
         self.processes.snapshot().unwrap_or_else(|error| {
             eprintln!("dnd: the processes weren't listed: {error}");
@@ -132,14 +126,12 @@ mod tests {
 
     use super::LocalHost;
 
-    /// Records what it's asked to launch, stop, rehome and label, and fails to label `failing`.
+    /// Records what it's asked to launch, stop and rehome.
     #[derive(Default)]
     struct FakeTerminals {
         launched: Vec<Launch>,
         stopped: Vec<Pane>,
         rehomed: Vec<(Pane, Name, Option<Pane>)>,
-        labelled: Vec<(Pane, Name, Option<Pane>)>,
-        failing: Option<Pane>,
     }
 
     impl Terminals for FakeTerminals {
@@ -164,21 +156,6 @@ mod tests {
             near: Option<&Pane>,
         ) -> Result<(), HostError> {
             self.rehomed
-                .push((pane.clone(), name.clone(), near.cloned()));
-            Ok(())
-        }
-
-        fn label(
-            &mut self,
-            pane: &Pane,
-            name: &Name,
-            near: Option<&Pane>,
-        ) -> Result<(), HostError> {
-            if self.failing.as_ref() == Some(pane) {
-                return Err(HostError("the tab wasn't labelled".to_owned()));
-            }
-
-            self.labelled
                 .push((pane.clone(), name.clone(), near.cloned()));
             Ok(())
         }
@@ -238,19 +215,6 @@ mod tests {
         );
         assert_eq!(host.terminals.launched, [launch]);
         assert_eq!(host.terminals.stopped, [pane()]);
-    }
-
-    #[test]
-    fn a_label_goes_to_the_terminals_and_a_failed_one_is_only_logged() {
-        let mut host = host();
-        let name: Name = "orc".parse().expect("a valid name");
-        let failing: Pane = "rex:block:2".parse().expect("a pane is a Rex block");
-        host.terminals.failing = Some(failing.clone());
-
-        host.label(&pane(), &name, None);
-        host.label(&failing, &name, None);
-
-        assert_eq!(host.terminals.labelled, [(pane(), name, None)]);
     }
 
     #[test]

@@ -366,10 +366,6 @@ impl<H: Host> Daemon<H> {
             None => self.pis.remove(&id),
         };
 
-        let actor = &self.state.actors[&id];
-        let near = self.near(actor.supervision());
-        self.host.label(actor.pane(), actor.name(), near.as_ref());
-
         let supervision = self.told(&id);
         self.host.push(&id, DaemonLine::Supervision(supervision));
 
@@ -747,8 +743,6 @@ pub(crate) mod tests {
         Stop(Pane),
         /// A pane, and the pane it moves beside.
         Rehome(Pane, Option<Pane>),
-        /// A pane, the name it's labelled with, and its parent's pane.
-        Label(Pane, Name, Option<Pane>),
         /// An actor, and its pi's process.
         Kill(ActorId, Option<Pid>),
         Push(ActorId, DaemonLine),
@@ -785,7 +779,6 @@ pub(crate) mod tests {
                     | Call::Launch(_)
                     | Call::Stop(_)
                     | Call::Rehome(..)
-                    | Call::Label(..)
                     | Call::Kill(..)
                     | Call::Push(..) => None,
                 })
@@ -804,18 +797,17 @@ pub(crate) mod tests {
                     | Call::Launch(_)
                     | Call::Stop(_)
                     | Call::Rehome(..)
-                    | Call::Label(..)
                     | Call::Kill(..)
                     | Call::Push(..) => None,
                 })
                 .collect()
         }
 
-        /// The calls that change the world, without pushes and labels.
+        /// The calls that change the world, without pushes.
         fn effects(&self) -> Vec<Call> {
             self.calls
                 .iter()
-                .filter(|call| !matches!(call, Call::Push(..) | Call::Label(..)))
+                .filter(|call| !matches!(call, Call::Push(..)))
                 .cloned()
                 .collect()
         }
@@ -869,11 +861,6 @@ pub(crate) mod tests {
 
             self.calls.push(Call::Rehome(pane.clone(), near.cloned()));
             Ok(())
-        }
-
-        fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) {
-            self.calls
-                .push(Call::Label(pane.clone(), name.clone(), near.cloned()));
         }
 
         fn processes(&mut self) -> Snapshot {
@@ -2010,7 +1997,6 @@ pub(crate) mod tests {
                 | Call::Launch(_)
                 | Call::Stop(_)
                 | Call::Rehome(..)
-                | Call::Label(..)
                 | Call::Kill(..)
                 | Call::Push(..) => None,
             });
@@ -2019,51 +2005,6 @@ pub(crate) mod tests {
                 (called, &name(called), told)
             );
         }
-    }
-
-    fn labels_since(daemon: &Daemon<FakeHost>, before: usize) -> Vec<&Call> {
-        daemon.host().calls[before..]
-            .iter()
-            .filter(|call| matches!(call, Call::Label(..)))
-            .collect()
-    }
-
-    #[test]
-    fn every_hello_labels_the_pane_by_its_registered_name_as_a_root_or_a_goblin() {
-        let mut daemon = new_daemon();
-        let first = stranger(&mut daemon, 1, "twin");
-        let second = stranger(&mut daemon, 2, "twin");
-        let goblin = goblin(&mut daemon, &first, "goblin");
-
-        assert_eq!(
-            labels_since(&daemon, 0),
-            [
-                &Call::Label(pane(&first), name("twin"), None),
-                &Call::Label(pane(&second), name("twin-2"), None),
-                &Call::Label(pane(&goblin), name("goblin"), Some(pane(&first))),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_pi_reconnecting_to_a_restarted_daemon_is_labelled_again() {
-        let mut daemon = new_daemon();
-        let orc = orc(&mut daemon, 1);
-        let goblin = goblin(&mut daemon, &orc, "goblin");
-
-        let host = mem::take(daemon.host_mut());
-        let mut daemon = Daemon::restart(host, daemon.state().clone());
-        let before = daemon.host().calls.len();
-        connect(&mut daemon, &goblin);
-        self::orc(&mut daemon, 1);
-
-        assert_eq!(
-            labels_since(&daemon, before),
-            [
-                &Call::Label(pane(&goblin), name("goblin"), Some(pane(&orc))),
-                &Call::Label(pane(&orc), name("orc-1"), None),
-            ]
-        );
     }
 
     #[test]
@@ -2109,7 +2050,6 @@ pub(crate) mod tests {
                 | Call::Launch(_)
                 | Call::Stop(_)
                 | Call::Rehome(..)
-                | Call::Label(..)
                 | Call::Kill(..)
                 | Call::Push(..) => None,
             })

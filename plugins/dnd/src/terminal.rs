@@ -23,8 +23,4 @@ pub trait Terminals {
     /// Moves the terminal of the actor called `name` beside `near`, its new parent's pane, after
     /// an adopt, or on its own when it became a root.
     fn rehome(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError>;
-
-    /// Labels the terminal with the actor's name, marked as a goblin of the parent whose pane is
-    /// `near` or as a root. Launch and rehome label the terminals they touch the same way.
-    fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) -> Result<(), HostError>;
 }
