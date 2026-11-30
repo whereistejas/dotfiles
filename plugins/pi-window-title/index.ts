@@ -8,7 +8,7 @@
  * session gets its title back straight away; a session that has messages
  * but no saved summary gets one generated as it starts.
  *
- * Title format:  "<spinner> π — <summary> — <cwd>"
+ * Title format:  "<spinner> <summary> — <cwd>"
  *
  * Override the model with PI_TITLE_MODEL="provider/model-id" if you don't
  * have an Anthropic API key (e.g. routing Haiku through Bedrock).
@@ -87,7 +87,7 @@ export default function (pi: ExtensionAPI) {
 
 	function baseLabel(): string {
 		const session = pi.getSessionName();
-		const parts = ["π"];
+		const parts: string[] = [];
 		if (summary) parts.push(summary);
 		else if (session) parts.push(session);
 		parts.push(cwd());
