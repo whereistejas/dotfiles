@@ -351,8 +351,10 @@ impl<H: Host> Daemon<H> {
     }
 
     pub fn accepted(&mut self, actor: &ActorId, message: &MessageId) {
-        self.mark(actor, message, Delivery::Delivered);
-        if let Some(actor) = self.state.actors.get_mut(actor) {
+        let starts_turn = self
+            .mark(actor, message, Delivery::Delivered)
+            .is_some_and(|tracked| tracked.envelope.body().starts_turn());
+        if starts_turn && let Some(actor) = self.state.actors.get_mut(actor) {
             actor.run();
         }
     }
@@ -574,15 +576,19 @@ impl<H: Host> Daemon<H> {
         });
     }
 
-    fn mark(&mut self, actor: &ActorId, message: &MessageId, delivery: Delivery) {
-        let tracked = self
-            .state
-            .messages
-            .iter_mut()
-            .find(|tracked| tracked.envelope.to() == actor && tracked.envelope.id() == message);
-        if let Some(tracked) = tracked {
-            tracked.delivery = delivery;
-        }
+    /// The message, now marked, if the actor was sent it.
+    fn mark(
+        &mut self,
+        actor: &ActorId,
+        message: &MessageId,
+        delivery: Delivery,
+    ) -> Option<&Tracked> {
+        let tracked =
+            self.state.messages.iter_mut().find(|tracked| {
+                tracked.envelope.to() == actor && tracked.envelope.id() == message
+            })?;
+        tracked.delivery = delivery;
+        Some(tracked)
     }
 }
 
