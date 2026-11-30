@@ -55,8 +55,8 @@ You don't get, unless the user says so in that pass:
 
 ## Your workspace
 
-Work in your own jj workspace, never in the user's default one. If you were started as a
-`branch` with `write: true`, you already have one. Otherwise create it with
+Work in your own jj workspace, never in the user's default one. If you were spawned as a
+goblin with `write: true`, you already have one. Otherwise create it with
 `agent-workspace add stacker` and pass its `brief=` line on if one is printed. If a stale
 `stacker` workspace is in the way, use `stacker-2` rather than deleting someone else's.
 
@@ -196,4 +196,4 @@ Keep each report short and lead with the outcome. Then:
 - what you skipped, and who owns it;
 - leftovers, and the decisions you need from the user.
 
-If you run as a `branch`, the report is your handoff. Then wait for the next request.
+If you run as a goblin, the report is your handoff. Then wait for the next request.

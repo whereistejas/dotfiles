@@ -105,25 +105,24 @@ project or a known directory.
   and open or retarget the MR before running fmt, `cargo check`, clippy or tests
   locally. CI runs them anyway; running them first serialises minutes of waiting in
   front of the push. Run them locally afterwards, in parallel with CI, and fix forward.
-  The same goes for briefs you write for branches and subagents: never make a local
+  The same goes for briefs you write for goblins and subagents: never make a local
   check a gate before their push
 - Don't block on long tasks. Tests, builds, and running scripts you created go to a
-  background task (a subagent or a `branch`, chosen as below) when they may take more
-  than ~1 minute; return control
-  instead of waiting. Large scans and investigations may run in blocking mode
-- **Choose a forked branch vs a subagent by context, not habit.** Both are `branch`
-  tool sessions: a pi TUI in a hidden Neovim terminal that the user can join from the
-  servery picker, and that reports back on its own. Never run headless `pi -p`
-  subagents
-  - **Subagent** (`branch` with `fresh: true`; the `subagents` skill) when the task fits
+  background task (a subagent or a forked goblin, chosen as below) when they may take
+  more than ~1 minute; return control instead of waiting. Large scans and investigations may run in blocking mode
+- **Choose a forked goblin vs a subagent by context, not habit.** Both are goblins the
+  `dnd` tool spawns: a pi TUI in a Rex tab beside yours that the user can join, and that
+  reports back at the end of every run. `dnd` needs Rex (in Neovim, the older `branch`
+  tool still works). Never run headless `pi -p` subagents
+  - **Subagent** (`dnd` spawn with `fresh: true`; the `subagents` skill) when the task fits
     in a written brief: base, files, steps, checks, what to push. Mechanical refactors,
     rebases, lockfile bumps and doc syncs are all of this kind. It starts with no
     conversation, so every turn is fast and you can pick the model (sonnet for code,
     haiku for ops)
-  - **Forked branch** (`branch` without `fresh`) only when the task needs this
+  - **Forked goblin** (`dnd` spawn without `fresh`) only when the task needs this
     conversation's unwritten context (open judgement calls, nuance from the discussion)
     and the conversation is still short
-  - Once the conversation is long, prefer subagents: a forked branch re-reads the whole
+  - Once the conversation is long, prefer subagents: a forked goblin re-reads the whole
     fork on every step, and the fork may not fit a small model at all
   - Test: if you're writing a full brief anyway, that's a subagent
 - Don't fabricate APIs — verify by reading source or docs
@@ -152,12 +151,14 @@ agent-workspace remove <dir>             # stops its warm-up, forgets it (edits 
   instant, no extra disk) and starts a background warm-up build, so nobody waits
   minutes on a cold build. Put its `brief=` line into the task of whoever works there,
   and don't wait for the warm-up yourself: research and edit meanwhile
-- `branch` with `write: true` runs `agent-workspace add` itself and passes the `brief=`
-  line on, for forked branches and subagents alike
+- `dnd` spawn with `write: true` makes the same workspace itself, warm-up included, for
+  forked goblins and subagents alike. It passes no `brief=` line on, so in a Rust project
+  tell the goblin the warm-up runs (log: `target/agent-warmup.log`) and not to wait for
+  it, kill it or `cargo clean`
 - Clean up everything you created once the work is integrated or dropped:
-  `branch close` for a branch or subagent (it also wipes its Neovim buffer and removes
-  its workspace), `agent-workspace remove <dir>` for one you added by hand. A branch
-  never removes its own workspace
+  `dnd close` for a goblin (it stops its pi, closes its Rex tab and removes its
+  workspace), `agent-workspace remove <dir>` for one you added by hand. A goblin never
+  removes its own workspace
 
 ### Avoiding interactive jj commands
 
