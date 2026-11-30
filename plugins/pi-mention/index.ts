@@ -735,7 +735,7 @@ function registerSymbolMentions(pi: ExtensionAPI, ctx: ExtensionContext, actors:
 }
 
 export default function (pi: ExtensionAPI): void {
-	pi.on("session_start", async (_event, ctx) => {
+	pi.on("session_start", (_event, ctx) => {
 		// Autocomplete providers only matter in the interactive TUI.
 		if (ctx.mode !== "tui") {
 			return;
@@ -744,20 +744,13 @@ export default function (pi: ExtensionAPI): void {
 		const actors = createActorStore(ctx.sessionManager.getSessionFile());
 		registerSymbolMentions(pi, ctx, actors);
 
-		// Only activate when jj is installed; otherwise every path probe would shell out in vain.
-		const version = await pi.exec("jj", ["--version"], { timeout: 5_000, maxBuffer: MAX_OUTPUT_BYTES }).catch(() => undefined);
-		if (!version || version.code !== 0 || version.truncated) {
-			return;
-		}
-
 		const resolveRoot = createRootResolver(pi);
 		const repos = createRepoStore(pi);
 
-		// Warm the cwd repo so the first `@` is instant. Other repos are fetched on demand.
-		const cwdRoot = await resolveRoot(ctx.cwd);
-		if (cwdRoot) {
-			repos.warm(cwdRoot);
-		}
+		// Warm the cwd repo so the first `@` is instant, without holding up the other
+		// extensions' session_start: pi runs them one after another. Other repos are
+		// fetched on demand.
+		void resolveRoot(ctx.cwd).then((root) => root && repos.warm(root));
 
 		ctx.ui.addAutocompleteProvider((current) =>
 			createCommitProvider(current, ctx.cwd, actors, resolveRoot, repos),

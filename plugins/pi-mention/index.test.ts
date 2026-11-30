@@ -45,14 +45,35 @@ for (const truncated of [false, true]) {
 		const current = { getSuggestions: async () => null, applyCompletion: () => {}, shouldTriggerFileCompletion: () => true };
 		extension(pi);
 		await start({}, { mode: "tui", cwd: process.cwd(), sessionManager: { getSessionFile: () => undefined }, ui: { addAutocompleteProvider: (factory) => { provider = factory(current); } } });
+		for (let i = 0; i < 100 && calls.length < 3; i++) await new Promise(resolve => setTimeout(resolve, 1));
 		await new Promise(resolve => setImmediate(resolve));
 		const result = await provider.getSuggestions(["@"], 0, 1, { signal: new AbortController().signal });
-		assert.ok(calls.length >= 4);
+		assert.ok(calls.length >= 3);
 		assert.ok(calls.every(options => options.maxBuffer > 0 && options.maxBuffer <= 1024 * 1024));
 		if (truncated) assert.equal(result, null);
 		else assert.deepEqual(result.items.map(item => item.value), ["@topic", "@ijklmnop"]);
 	});
 }
+
+test("session_start registers autocomplete without waiting on jj", async () => {
+	let start;
+	const commands = [];
+	const pi = {
+		on: (name, handler) => { if (name === "session_start") start = handler; },
+		exec(command, args) {
+			commands.push([command, ...args].join(" "));
+			return new Promise(() => {});
+		},
+	};
+	let providers = 0;
+	extension(pi);
+	const started = start({}, { mode: "tui", cwd: process.cwd(), sessionManager: { getSessionFile: () => undefined }, ui: { addAutocompleteProvider: () => { providers++; } } });
+	const timeout = new Promise(resolve => setTimeout(() => resolve("timeout"), 50));
+
+	assert.notEqual(await Promise.race([started, timeout]), "timeout");
+	assert.equal(providers, 2, "the symbol and commit providers");
+	assert.ok(!commands.includes("jj --version"));
+});
 
 test("@@<query> lists LSP symbols from the Neovims found by their own sockets and stays out of jj completion", async (t) => {
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mention-tmp-"));
