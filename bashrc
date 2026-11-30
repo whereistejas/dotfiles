@@ -12,7 +12,7 @@ export DOTFILES="$HOME/build/dotfiles"
 if [ -d /nix/var/nix/profiles/devtools ]; then
     export PATH="/nix/var/nix/profiles/devtools/bin:$PATH"
     export PKG_CONFIG_PATH="/nix/var/nix/profiles/devtools/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-    # ghostty.terminfo from the profile; trailing ':' keeps ncurses' defaults.
+    # Terminfo from the profile; trailing ':' keeps ncurses' defaults.
     export TERMINFO_DIRS="/nix/var/nix/profiles/devtools/share/terminfo:${TERMINFO_DIRS:-}"
 fi
 # Machine-local env (untracked): corp cert, etc.
