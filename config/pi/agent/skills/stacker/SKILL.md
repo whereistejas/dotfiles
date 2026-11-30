@@ -30,9 +30,9 @@ stale. Rebuild the state from the plan, jj and the forge at the start of every p
 - **The remote**: the one `trunk()` tracks. Check with `jj git remote list` and
   `jj log -r 'trunk()' -T 'bookmarks ++ "\n"' --no-graph`. "main" means `trunk()`, even
   when the default branch has another name.
-- **The forge**: work this out from the remote's URL. If it's GitLab, use `glab` (see the
-  `gitlab` skill); if it's GitHub, use `gh`. A plain gitolite host (`git.wsq.io`) has no
-  MRs, so there you skip every forge step (see the `gitolite` skill for pushing).
+- **The forge**: work this out from the remote's URL. If it's GitLab, use the official
+  `glab` CLI for every MR operation; if it's GitHub, use `gh`. A plain gitolite host has
+  no MRs, so there you skip every forge step (see the `gitolite` skill for pushing).
 
 ## Standing permissions
 
@@ -48,6 +48,8 @@ You don't get, unless the user says so in that pass:
 - pushing `main`, ever;
 - pushing a bookmark outside the plan, even one you rebased in a main sync;
 - changing an MR's title, or any description text beyond the order sentence;
+- opening an MR (`glab mr create -s <bookmark> -b <parent> -t <title> --description-file
+  <file> --push=false --yes`);
 - abandoning commits you didn't create, except stale copies of the plan's commits
   (see Divergence).
 
@@ -76,7 +78,10 @@ sides, and one of the two operations can be lost.
 1. **Fetch.** `jj git fetch --remote <remote>`.
 
 2. **Reconcile the plan with reality.** For each MR in the plan, record:
-   - its state on the forge (open, merged or closed) and its target branch;
+   - its state on the forge (open, merged or closed) and its target branch:
+     `glab mr view <n> -F json --jq '{state, target_branch}'`. With no number in the
+     plan, find it by branch: `glab mr list -A -s <bookmark> -F json --jq '.[] | {iid,
+     state, target_branch}'` (without `-A` it lists open MRs only);
    - its bookmark, local against remote: `jj bookmark list --tracked <bookmark>`;
    - whether its commits are conflicted: `jj log -r '<bookmark> & conflicts()'`.
 
@@ -113,11 +118,11 @@ sides, and one of the two operations can be lost.
 7. **Fix the forge**, bottom up:
    - **Target:** each MR targets its parent's branch, and a lane's first MR targets main.
      Use `glab mr update <n> --target-branch <branch> --yes`.
-   - **Order sentence:** re-read the current description (`glab mr view <n> -F json |
-     jq -r .description`), then replace only the sentence that says what the MR stacks on
-     and gives the lane order. Drop "expect a rebase over X" notes that no longer apply.
-     Write it back with `--description-file`. Never reuse a description from an earlier
-     pass.
+   - **Order sentence:** re-read the current description (`glab mr view <n> -F json
+     --jq .description > <file>`), then replace only the sentence that says what the MR
+     stacks on and gives the lane order. Drop "expect a rebase over X" notes that no
+     longer apply. Write it back with `glab mr update <n> --description-file <file>
+     --yes`. Never reuse a description from an earlier pass.
 
 8. **Check what you changed.** Per the global "push first, check after" rule, this comes
    after the push, and CI tests every MR anyway. Locally, run the repo's format and lint
@@ -170,10 +175,12 @@ jj log -r 'heads(mutable()) ~ bookmarks() ~ working_copies()'
 ## Shell and forge gotchas
 
 - The macOS shell is bash 3: no `declare -A`, no `mapfile`. Loop over plain lists.
-- Run `glab` from inside the repo, not from `/tmp`: it finds the project from the git
-  remote.
-- `export GITLAB_TOKEN=$(security find-generic-password -s personal-tokens.gitlab -w)`:
-  never print it.
+- Run `glab` from inside the repo, not from `/tmp`: it finds the host and project from
+  the git remote. Elsewhere, name it with `-R <group>/<project>`.
+- `glab auth status` lists the hosts glab is logged in to. If the forge's `<host>` isn't
+  one, `export GITLAB_TOKEN=$(security find-generic-password -s personal-tokens.gitlab
+  -w)`: never print it.
+- `--jq` is built in and prints strings raw, so no `jq -r` pipe is needed.
 - jj commands that open an editor or prompt abort without a terminal. Follow the global
   "Avoiding interactive jj commands" rules.
 
