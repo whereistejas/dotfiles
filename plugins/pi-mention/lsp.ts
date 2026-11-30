@@ -1,5 +1,6 @@
 import { readdirSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { tmpdir, userInfo } from "node:os";
+import { join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export type LspSymbol = {
@@ -52,11 +53,17 @@ export function symbolRow(symbol: LspSymbol, cwd: string): { tag: string; detail
 
 /** The folder whose subfolders hold each Neovim's `stdpath("run")`: `$TMPDIR/nvim.$USER`. */
 export function nvimRunDir(): string {
-	throw new Error("todo");
+	return join(tmpdir(), `nvim.${userInfo().username}`);
 }
 
+// A Neovim that crashed leaves its socket behind.
 function isAlive(pid: number): boolean {
-	throw new Error("todo");
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
 }
 
 /**
@@ -64,7 +71,25 @@ function isAlive(pid: number): boolean {
  * with `nvim` (`$NVIM`) first when it is set.
  */
 export function nvimServers(nvim: string | undefined, run = nvimRunDir(), alive = isAlive): string[] {
-	throw new Error("todo");
+	let own: string[];
+	try {
+		own = readdirSync(run).flatMap((dir) => {
+			try {
+				return readdirSync(join(run, dir))
+					.filter((file) => {
+						const pid = file.match(/^nvim\.(\d+)\.0$/)?.[1];
+						return pid !== undefined && alive(Number(pid));
+					})
+					.map((file) => join(run, dir, file));
+			} catch {
+				return [];
+			}
+		});
+	} catch {
+		own = [];
+	}
+	own.sort();
+	return nvim ? [nvim, ...own.filter((socket) => socket !== nvim)] : own;
 }
 
 /** The symbols of every session with a client for `request.cwd`; undefined when none has one. */

@@ -75,7 +75,7 @@ test("nvimServers finds each running Neovim by the socket it started on its own,
 	socket("g7H8i9", "nvim.300.0");
 	socket("jKlMnO", "nvim.200.1");
 	socket("pQrStU", "notes.txt");
-	socket("servery", "dotfi-1.pipe");
+	socket("listen", "editor.pipe");
 	const alive = (pid) => pid !== 300;
 
 	assert.deepEqual(nvimServers(undefined, run, alive), [first, second]);

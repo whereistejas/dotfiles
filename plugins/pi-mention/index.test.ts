@@ -125,7 +125,7 @@ test("@ and @gg: list the live dnd actors but this session, marked free or super
 	assert.deepEqual(provider.applyCompletion(["@x"], 0, 2, { value: "@xyz", label: "" }, "@x"), { default: true });
 });
 
-test("@gg: offers no actors when the dnd daemon isn't running, whatever pi-branch left behind", async (t) => {
+test("@gg: offers no actors when the dnd daemon isn't running, whatever ~/.pi/agent/branches holds", async (t) => {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mention-home-"));
 	t.after(() => fs.rmSync(home, { recursive: true, force: true }));
 	withEnv(t, { HOME: home });

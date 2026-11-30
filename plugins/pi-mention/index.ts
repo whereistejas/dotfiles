@@ -2,7 +2,8 @@
  * mention extension.
  *
  * Adds autocomplete for Jujutsu (jj) bookmarks and commits, merged with pi's built-in
- * `@` file completion, and for LSP symbols from the Neovim session pi runs in.
+ * `@` file completion, for the actors of the dnd daemon, and for LSP symbols from the
+ * running Neovims.
  *
  * These forms are supported:
  *
@@ -23,7 +24,7 @@
  *                         without a trailing space. `@<query>` lists them first too.
  *
  *   @@<query>             workspace symbols from the LSP clients whose workspace overlaps the
- *                         cwd, in $NVIM and every other servery session, else from ctags.
+ *                         cwd, in $NVIM and every other running Neovim, else from ctags.
  *                         Selecting one inserts `<path>:<line>:<col> (<Container.name>)`, the
  *                         path relative to the cwd. Results are cached per query for 30 seconds.
  *
@@ -718,15 +719,10 @@ function createSymbolProvider(
 }
 
 function registerSymbolMentions(pi: ExtensionAPI, ctx: ExtensionContext, actors: ActorStore): void {
-	const server = process.env.NVIM;
-	if (!server) {
-		return;
-	}
-
 	let requests = 0;
 	const lsp = createCache((key, signal) => {
 		const [cwd = "", query = ""] = key.split("\0");
-		const calls = nvimServers(server).map((other) => nvimCall(pi, other));
+		const calls = nvimServers(process.env.NVIM).map((server) => nvimCall(pi, server));
 		return sessionSymbols(calls, { id: `${process.pid}-${++requests}`, cwd, query }, signal);
 	}, SYMBOL_CACHE_TTL_MS);
 	const lookup = createWorkspaceSymbols(
