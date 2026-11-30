@@ -200,8 +200,12 @@ fn run_args(launch: &Launch, session: &str, env: &[(OsString, OsString)]) -> Vec
     args.extend(["-s", session].map(OsString::from));
 
     args.extend(["--", "env"].map(OsString::from));
-    let _ = env;
-    todo!("write the environment");
+    args.extend(env.iter().map(|(name, value)| {
+        let mut variable = name.clone();
+        variable.push("=");
+        variable.push(value);
+        variable
+    }));
     args.extend(["pi", "--session"].map(OsString::from));
     args.push(PathBuf::from(launch.session.clone()).into_os_string());
 

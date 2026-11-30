@@ -57,11 +57,14 @@ fn run() -> Result<(), Box<dyn Error>> {
 const PASSED: [&str; 1] = ["NODE_EXTRA_CA_CERTS"];
 
 /// The environment of a launched pi: the daemon's socket, then each of [`PASSED`] that `var` has.
-fn launch_env(
-    _socket: &Path,
-    _var: impl Fn(&str) -> Option<OsString>,
-) -> Vec<(OsString, OsString)> {
-    todo!()
+fn launch_env(socket: &Path, var: impl Fn(&str) -> Option<OsString>) -> Vec<(OsString, OsString)> {
+    let passed = PASSED
+        .into_iter()
+        .filter_map(|name| var(name).map(|value| (OsString::from(name), value)));
+    [(OsString::from("DND_SOCKET"), socket.as_os_str().to_owned())]
+        .into_iter()
+        .chain(passed)
+        .collect()
 }
 
 /// Binds the socket, removing a stale one that nothing answers on.

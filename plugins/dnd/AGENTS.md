@@ -17,6 +17,9 @@ the `Terminals` port with its Rex adapter, `LocalHost`, the real `Host`, and the
   socket file that nothing answers on is removed.
 - Sessions live in `~/.pi/agent/sessions`. Rex is `$DND_REX`, else `rex` on `PATH`. A new Rust
   workspace runs `agent-workspace`'s warm-up build.
+- Rex gives a pane the Rex server's environment, not the daemon's, so a launched pi gets
+  `DND_SOCKET` and each variable in `PASSED` (`src/main.rs`) the daemon has, such as
+  `NODE_EXTRA_CA_CERTS`. Start the daemon from a shell that has them.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`, and the Rust rules in
 the global `AGENTS.md`. This file adds what is specific to dnd.
