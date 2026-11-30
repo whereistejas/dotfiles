@@ -4,7 +4,7 @@
 //! with its name; a goblin opens as a new window in its parent's session, without taking focus.
 //! An adopt or a free moves the window to its new root's session with [`Terminals::rehome`].
 //! A window's tab is labelled with the actor's name, marked `⚫` for a root and `🔴` for a goblin:
-//! at launch, on rehome, and through [`Terminals::label`] for a pi dnd didn't launch.
+//! at launch, on rehome, and through [`Terminals::label`] on every hello.
 //! Rex keeps a session that has lost its last window, so stopping or moving a window ends the
 //! session it leaves empty.
 //!

@@ -325,7 +325,6 @@ impl<H: Host> Daemon<H> {
             if let Some(renamed) = &free.renamed {
                 self.host.push(&id, DaemonLine::Renamed(renamed.clone()));
             }
-            self.host.label(&pane, &free.name, None);
             let actor = Actor::new(
                 id,
                 free.name,
@@ -337,6 +336,10 @@ impl<H: Host> Daemon<H> {
             self.state.actors.insert(id, actor);
         }
         self.actor_mut(&id).connect();
+
+        let actor = &self.state.actors[&id];
+        let near = self.near(actor.supervision());
+        self.host.label(actor.pane(), actor.name(), near.as_ref());
 
         let supervision = self.told(&id);
         self.host.push(&id, DaemonLine::Supervision(supervision));
