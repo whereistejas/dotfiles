@@ -179,7 +179,21 @@ function M.open_files(root, commit, files)
 	vim.cmd.cfirst()
 end
 
---- Open a commit's change to one file as a side-by-side diff.
+-- The after and before windows of the tab's file diff, while both still
+-- show it.
+local function diff_wins()
+	local wins = {}
+	for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+		local side = vim.w[w].jumanji_diff
+		if side and vim.wo[w].diff and M.parse_url(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w))) then
+			wins[side] = w
+		end
+	end
+	return wins.after, wins.before
+end
+
+--- Open a commit's change to one file as a side-by-side diff. In a split, it
+--- replaces the tab's file diff, if any.
 ---@param root string
 ---@param commit table
 ---@param file table { status, source, path }
@@ -188,8 +202,23 @@ function M.open(root, commit, file, in_tab)
 	local after = url(root, commit.commit_id, file.path)
 	local before = url(root, commit.commit_id .. "-", file.source)
 
+	local after_win, before_win = diff_wins()
+	if not in_tab and after_win and before_win then
+		for _, pair in ipairs({ { before_win, before }, { after_win, after } }) do
+			vim.api.nvim_win_call(pair[1], function()
+				vim.cmd.diffoff()
+				vim.cmd.edit(vim.fn.fnameescape(pair[2]))
+				vim.cmd.diffthis()
+			end)
+		end
+		vim.api.nvim_set_current_win(after_win)
+		return
+	end
+
 	vim.cmd((in_tab and "tabedit " or "belowright split ") .. vim.fn.fnameescape(after))
+	vim.w.jumanji_diff = "after"
 	vim.cmd("leftabove vertical diffsplit " .. vim.fn.fnameescape(before))
+	vim.w.jumanji_diff = "before"
 	vim.cmd.wincmd("p")
 end
 
