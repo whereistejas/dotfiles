@@ -7,6 +7,9 @@ const GRAPHEMES = new Intl.Segmenter();
 /** What a terminal draws two cells wide: emoji, like the ⚫ and 🔴 before a name. */
 const WIDE = /\p{Emoji_Presentation}|\uFE0F/u;
 
+/** The custom entry `/dnd` shows the forest as: drawn in the transcript, never sent to the model. */
+export const FOREST_TYPE = "dnd-forest";
+
 /** One actor as `/dnd` shows it. */
 export interface Row {
 	actor: Listed;
