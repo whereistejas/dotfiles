@@ -17,7 +17,17 @@ export interface Hello {
 	pid: number;
 }
 
-export type Opening = { pi: Hello };
+export type Opening = { pi: Hello } | { command: UserCommand };
+
+/** What the user asks, one command per connection. */
+export type UserCommand =
+	| { start: Spawn }
+	| { resume: string }
+	| { send: { to: string; message: Outgoing } }
+	| { peek: string }
+	| "list"
+	| { close: string }
+	| { forget: string };
 
 export type PiLine = "started" | { accepted: MessageId } | { consumed: MessageId } | { settled: Outcome } | { command: ActorCommand };
 

@@ -369,6 +369,10 @@ mod tests {
                 json!({"command": {"close": "nobody"}}),
                 json!({"refused": "no actor is named \"nobody\""}),
             ),
+            (
+                json!({"command": {"forget": "nobody"}}),
+                json!({"refused": "no actor is named \"nobody\""}),
+            ),
         ];
 
         for (command, expected) in cases {

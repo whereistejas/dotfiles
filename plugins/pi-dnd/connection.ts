@@ -1,6 +1,6 @@
 import net from "node:net";
 
-import type { ActorCommand, DaemonLine, Hello, PiLine, Response } from "./wire.ts";
+import type { ActorCommand, DaemonLine, Hello, PiLine, Response, UserCommand } from "./wire.ts";
 
 export type Pushed = Exclude<DaemonLine, { response: Response }>;
 
@@ -16,6 +16,11 @@ export interface ConnectionOptions {
 }
 
 type Pending = { resolve: (response: Response) => void; reject: (error: Error) => void };
+
+/** Sends a command for the user on a connection of its own, as the daemon takes one, and resolves to its response. */
+export function userCommand(socket: string, command: UserCommand): Promise<Response> {
+	throw new Error(`todo: ${socket} ${JSON.stringify(command)}`);
+}
 
 /**
  * A pi's connection to the daemon. It keeps trying while the daemon is down and says hello on every connect, and

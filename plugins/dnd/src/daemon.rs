@@ -112,6 +112,7 @@ impl<H: Host> Daemon<H> {
                 let id = self.resolve(&target)?;
                 self.close(&id)
             }
+            UserCommand::Forget(target) => self.forget(&target),
         }
     }
 
@@ -331,6 +332,10 @@ impl<H: Host> Daemon<H> {
         }
 
         Ok(Response::Done)
+    }
+
+    fn forget(&mut self, target: &Target) -> Result<Response, Refusal> {
+        todo!("{target:?}")
     }
 }
 
@@ -1961,6 +1966,67 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(left, BTreeSet::from([orc, middle]));
         assert!(find(&mut daemon, &leaf).is_none());
+    }
+
+    #[test]
+    fn forgetting_drops_a_dead_actor_and_its_dead_goblins_and_touches_nothing_else() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let owner = connected(
+            &mut daemon,
+            &orc,
+            "owner",
+            new_workspace(),
+            with_subagents(),
+        );
+        let reader = goblin(&mut daemon, &owner, "reader");
+        daemon.exited(&reader, exit());
+        daemon.exited(&owner, exit());
+        let before = daemon.host().effects().len();
+
+        let forgotten = daemon.from_user(UserCommand::Forget(Target::Name(name("owner"))));
+
+        assert_eq!(forgotten, Ok(Response::Done));
+        let left: Vec<ActorId> = listed(&mut daemon)
+            .iter()
+            .map(|actor| *actor.id())
+            .collect();
+        assert_eq!(left, [orc]);
+        assert_eq!(daemon.host().effects()[before..], []);
+        let waiting: Vec<ActorId> = daemon
+            .state()
+            .messages()
+            .iter()
+            .map(|tracked| *tracked.envelope.to())
+            .collect();
+        assert_eq!(waiting, [orc]);
+    }
+
+    #[test]
+    fn only_a_dead_actor_whose_goblins_are_all_dead_is_forgotten() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let live = goblin(&mut daemon, &orc, "live");
+        let orphaning = goblin(&mut daemon, &orc, "orphaning");
+        let orphan = goblin(&mut daemon, &orphaning, "orphan");
+        daemon.exited(&orphaning, exit());
+        let dead = goblin(&mut daemon, &orc, "dead");
+        daemon.exited(&dead, exit());
+
+        let cases = [
+            ("a live actor", live, Err(Refusal::Alive(live))),
+            (
+                "a dead actor with a live goblin",
+                orphaning,
+                Err(Refusal::Alive(orphan)),
+            ),
+            ("a dead actor with no goblins", dead, Ok(Response::Done)),
+        ];
+
+        for (case, id, expected) in cases {
+            let forgotten = daemon.from_user(UserCommand::Forget(Target::Id(id)));
+            assert_eq!((case, forgotten), (case, expected));
+        }
     }
 
     #[test]

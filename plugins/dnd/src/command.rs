@@ -37,6 +37,9 @@ pub enum UserCommand {
     /// Closes the actor's goblins, bottom-up, then stops the actor and removes its workspace if it
     /// owns one.
     Close(Target),
+    /// Drops a dead actor and its goblins, all dead too, from the registry. Their session files and
+    /// folders stay. Only the user may.
+    Forget(Target),
 }
 
 /// What an actor asks through its pi. The caller is the actor that said hello on the connection.

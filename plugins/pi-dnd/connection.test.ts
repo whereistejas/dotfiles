@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { Connection, type Pushed } from "./connection.ts";
+import { Connection, type Pushed, userCommand } from "./connection.ts";
 import { FakeDaemon, tempSocket } from "./fake-daemon.ts";
 import type { Hello } from "./wire.ts";
 
@@ -138,4 +138,22 @@ test("once the hello and the lines that waited are out, the pi hears it's connec
 	const second = await FakeDaemon.listen(socket);
 	t.after(() => second.close());
 	assert.deepEqual(await second.received(2), [{ pi: hello }, { consumed: "after-hello" }]);
+});
+
+test("a command for the user goes on a connection of its own, without a hello, and gets one response", async (t) => {
+	const socket = tempSocket();
+	t.after(() => fs.rmSync(path.dirname(socket), { recursive: true, force: true }));
+
+	const daemon = await FakeDaemon.listen(socket, () => "done");
+	t.after(() => daemon.close());
+
+	assert.equal(await userCommand(socket, { forget: "scout" }), "done");
+	assert.deepEqual(daemon.lines, [{ command: { forget: "scout" } }]);
+});
+
+test("a command for the user fails at once while the daemon is down", async (t) => {
+	const socket = tempSocket();
+	t.after(() => fs.rmSync(path.dirname(socket), { recursive: true, force: true }));
+
+	await assert.rejects(userCommand(socket, { forget: "scout" }), /dnd daemon isn't running/);
 });
