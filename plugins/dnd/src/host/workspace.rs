@@ -367,6 +367,37 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_workspace_is_removed_and_its_commits_stay() {
+        let scratch = Scratch::new();
+        let repo = repo(&scratch, &[]);
+        let workspaces = Workspaces::new("false");
+        let workspace = workspaces
+            .add(&repo, &name("goblin"))
+            .expect("the workspace is added");
+        fs::write(workspace.dir.join("work"), "").expect("the workspace is writable");
+        jj(&workspace.dir, &["commit", "-m", "work"]);
+
+        // Snapshotting an edit rewrites the source's working-copy commit, so the goblin's commits
+        // are rebased onto it, and its workspace, whose files are on the old ones, goes stale.
+        fs::write(repo.join("rewrite"), "").expect("the repo is writable");
+        jj(&repo, &["status"]);
+
+        workspaces
+            .remove(&workspace)
+            .expect("the stale workspace is removed");
+
+        assert!(!workspace.dir.exists());
+        assert_eq!(workspace_names(&repo), ["default"]);
+        assert_ne!(
+            jj(
+                &repo,
+                &["log", "--no-graph", "-r", "files(work)", "-T", "commit_id"]
+            ),
+            ""
+        );
+    }
+
+    #[test]
     fn the_default_workspace_is_never_removed() {
         let scratch = Scratch::new();
         let repo = repo(&scratch, &[]);
