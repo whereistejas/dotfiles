@@ -2,9 +2,9 @@
 
 Makes a pi session an actor of the dnd daemon (`../dnd/`): it says hello on the daemon's
 socket, takes the messages the daemon delivers, reports how each run settled, works under
-the caps its parent granted, and commands other actors through the `dnd` tool. It replaces
-`../pi-branch/`. `SPEC.md` is the design. Update it in the same change when behaviour
-changes, and keep `wire.ts` in step with `../dnd/src/wire.rs` and the types it uses.
+the caps its parent granted, and commands other actors through the `dnd` tool. `SPEC.md`
+is the design. Update it in the same change when behaviour changes, and keep `wire.ts` in
+step with `../dnd/src/wire.rs` and the types it uses.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`.
 

@@ -80,9 +80,9 @@ before the run is never reported.
 ## Policy
 
 A free actor runs under no policy. A supervised one works under the base policy: it may
-commit, push and write MRs, and write only inside jj working copies and temporary folders
-(pi-branch's `checkToolCall`, with remote writes allowed). The `tool_call` hook blocks
-anything else, naming the reason. Its effective caps then add or narrow:
+commit, push and write MRs, and write only inside jj working copies and temporary folders.
+The `tool_call` hook blocks anything else, naming the reason. Its effective caps then add
+or narrow:
 
 - `tools`: `only` lists the only tools it may call.
 - `subagents`: needed for the `dnd` tool's `spawn` and `adopt`. The daemon refuses them
@@ -114,9 +114,9 @@ One action per call, each an `ActorCommand` on the wire; the tool returns the da
 | `list`   |                  |                                                                        |
 
 The caps default to none (`tools: all`); `model` defaults to this session's model and
-thinking level. A fork is written by the extension, as pi-branch did: the active path up to
-now, without the `dnd` calls, notices, or tool calls left without a result, and without
-signed thinking. Each outgoing message gets a fresh UUID as its id.
+thinking level. A fork is written by the extension: the active path up to now, without the
+`dnd` calls, notices, or tool calls left without a result, and without signed thinking.
+Each outgoing message gets a fresh UUID as its id.
 
 ## The footer and `/dnd`
 

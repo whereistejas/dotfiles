@@ -8,7 +8,7 @@ import test from "node:test";
 import { blockReason, checkToolCall, forcedGitPush, forcedJjPush, type PolicyContext, type Runner } from "./policy.ts";
 import type { Caps, Supervision } from "./wire.ts";
 
-const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-branch-policy-")));
+const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-dnd-policy-")));
 const own = path.join(scratch, "own");
 const other = path.join(scratch, "other");
 const plain = path.join(scratch, "plain");
