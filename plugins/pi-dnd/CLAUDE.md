@@ -14,8 +14,9 @@ other than `~/.local/state/dnd/dnd.sock`, e.g. a fake daemon's.
 
 ## Tests
 
-Run `node --test` with Node 22 (the nvm default, which pi runs on). `index.ts` and
-`fork.ts` import pi and stay out of the tests; every other module loads under plain Node.
+Run `node --test` with Node 22 (the nvm default, which pi runs on). `index.ts`, `fork.ts`
+and `card.ts` import pi and stay out of the tests; every other module loads under plain
+Node.
 
 - `connection.test.ts` runs `connection.ts` against `fake-daemon.ts` on a temporary socket.
 - `inbox.test.ts` and `tool.test.ts` use fakes of the pi API and of the session.

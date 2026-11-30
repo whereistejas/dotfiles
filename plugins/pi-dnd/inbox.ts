@@ -1,4 +1,4 @@
-import type { ActorId, Body, Envelope, Exit, MessageId, Outcome, PiLine, Sender } from "./wire.ts";
+import type { ActorId, Envelope, Exit, MessageId, Outcome, PiLine } from "./wire.ts";
 
 /** The parts of pi the inbox uses: its ExtensionAPI's `sendMessage`, and its context's `isIdle`. */
 export interface InboxPi {
@@ -28,6 +28,8 @@ export interface Delivered {
 export const REPORT_TAG = "goblin-report";
 export const NOTICE_TAG = "goblin-notice";
 export const MESSAGE_TAG = "session-message";
+/** A delivery's text in one of the tags, which it takes as its second group. */
+const TAGGED = new RegExp(`^<(${REPORT_TAG}|${NOTICE_TAG}|${MESSAGE_TAG})\\b[^>]*>\\n([\\s\\S]*)\\n</\\1>$`);
 
 /**
  * Turns the messages the daemon delivers into pi messages and acknowledges them: Accepted once pi takes one, and
@@ -72,8 +74,10 @@ export class Inbox {
 	}
 
 	/** The custom message of the delivery `id` reached the conversation. */
-	seen(_id: MessageId): void {
-		throw new Error("todo");
+	seen(id: MessageId): void {
+		if (!this.unseen.delete(id)) return;
+		if (!this.taken.has(id)) this.accept(id);
+		this.send({ consumed: id });
 	}
 
 	private accept(id: MessageId) {
@@ -81,34 +85,64 @@ export class Inbox {
 		this.send({ accepted: id });
 	}
 
-	private handOver(_envelope: Envelope) {
-		throw new Error("todo");
+	private handOver(envelope: Envelope) {
+		const { id, body } = envelope;
+		const message = { ...render(envelope, this.nameOf), display: true as const };
+		if ("notice" in body) {
+			this.pi.sendMessage({ customType: NOTICE_TYPE, ...message }, { triggerTurn: false });
+			this.accept(id);
+			return;
+		}
+
+		// An idle pi starts a run with the message, which can still fail; a busy one queues it on the spot.
+		const queued = !this.pi.isIdle();
+		this.unseen.add(id);
+		const whenBusy = "input" in body ? body.input.when_busy : "request" in body ? body.request.when_busy : "steer";
+		this.pi.sendMessage({ customType: MESSAGE_TYPE, ...message }, { triggerTurn: true, deliverAs: whenBusy === "queue" ? "followUp" : "steer" });
+		if (queued) this.accept(id);
 	}
 }
 
 /** A delivery's text without the tag around it, as the transcript shows it. */
-export function untagged(_content: string): string {
-	throw new Error("todo");
+export function untagged(content: string): string {
+	return TAGGED.exec(content)?.[2] ?? content;
 }
 
-function render(from: Sender, body: Body): string {
+/** The text the model reads for a delivery, and what the transcript shows it by. */
+function render({ id, from, body }: Envelope, nameOf: (actor: ActorId) => string | undefined): { content: string; details: Delivered } {
 	const sender = typeof from === "string" ? from : from.actor;
-	if ("input" in body) return body.input.text;
+	const named = (actor: ActorId) => nameOf(actor) ?? actor;
+	const name = typeof from === "string" ? from : named(from.actor);
+
+	if ("input" in body) return { content: body.input.text, details: { id, kind: "input", name } };
 	if ("request" in body) {
-		return tag(MESSAGE_TAG, { from: sender, kind: "request" }, `${body.request.text}\n\nYour answer at the end of this run goes back to them.`);
+		const content = tag(MESSAGE_TAG, { from: sender, kind: "request" }, `${body.request.text}\n\nYour answer at the end of this run goes back to them.`);
+		return { content, details: { id, kind: "request", name } };
 	}
-	if ("reply" in body) return tag(MESSAGE_TAG, { from: sender, kind: "reply" }, outcomeText(body.reply.outcome));
+	if ("reply" in body) {
+		const { outcome } = body.reply;
+		return { content: tag(MESSAGE_TAG, { from: sender, kind: "reply" }, outcomeText(outcome)), details: { id, kind: "reply", name, state: stateOf(outcome) } };
+	}
 	if ("report" in body) {
-		const state = "answered" in body.report ? "answered" : "cancelled";
-		return tag(REPORT_TAG, { from: sender, state }, outcomeText(body.report));
+		const state = stateOf(body.report);
+		return { content: tag(REPORT_TAG, { from: sender, state }, outcomeText(body.report)), details: { id, kind: "report", name, state } };
 	}
-	if ("down" in body) return tag(NOTICE_TAG, { actor: body.down.actor }, downText(body.down.exit));
+	if ("down" in body) {
+		const { actor, exit } = body.down;
+		const state = exit.code === null ? "killed" : `exit ${exit.code}`;
+		return { content: tag(NOTICE_TAG, { actor }, downText(exit)), details: { id, kind: "down", name: named(actor), state } };
+	}
+
 	const notice = body.notice;
 	const text =
 		notice === "freed"
 			? "You were freed: you answer to nobody now and run under no policy."
 			: `You were adopted by ${notice.adopted.by}: you report to it at the end of every run.`;
-	return tag(NOTICE_TAG, {}, text);
+	return { content: tag(NOTICE_TAG, {}, text), details: { id, kind: "notice", name } };
+}
+
+function stateOf(outcome: Outcome): string {
+	return "answered" in outcome ? "answered" : "cancelled";
 }
 
 function outcomeText(outcome: Outcome): string {

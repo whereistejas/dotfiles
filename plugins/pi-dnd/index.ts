@@ -7,17 +7,18 @@ import type { ExtensionAPI, ExtensionContext, ThemeColor } from "@earendil-works
 import type { Component } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
+import { renderDelivered } from "./card.ts";
 import { Connection, type Pushed, userCommand } from "./connection.ts";
 import { FOREST_TYPE, forestLines, goblinStatus, type Row, type Tone } from "./forest.ts";
 import { forkSession } from "./fork.ts";
 import { actorName, paneOf } from "./hello.ts";
-import { Inbox, MESSAGE_TAG, NOTICE_TAG, REPORT_TAG } from "./inbox.ts";
-import { type Entry, lastAnswer, outcome, textOf } from "./outcome.ts";
+import { type Delivered, Inbox, MESSAGE_TAG, MESSAGE_TYPE, NOTICE_TAG, NOTICE_TYPE, REPORT_TAG } from "./inbox.ts";
+import { type Entry, lastAnswer, outcome } from "./outcome.ts";
 import { blockReason, type Runner, TEMP_ROOTS } from "./policy.ts";
 import { slashCommand } from "./slash.ts";
 import { summaryOf } from "./summary.ts";
 import { ACTIONS, describe, TOOL_NAME, toCommand } from "./tool.ts";
-import type { ActorId, Listed, Supervision } from "./wire.ts";
+import type { ActorId, Envelope, Listed, Supervision } from "./wire.ts";
 
 const SOCKET = process.env.DND_SOCKET ?? path.join(os.homedir(), ".local", "state", "dnd", "dnd.sock");
 const DRY_RUN_MS = 30_000;
@@ -48,6 +49,10 @@ export default function (pi: ExtensionAPI) {
 	let me: ActorId | undefined;
 	let ui: ExtensionContext["ui"] | undefined;
 	let statusTimer: NodeJS.Timeout | undefined;
+	/** Actor names as `list` last gave them, for the transcript to show who a delivery is from. */
+	const names = new Map<ActorId, string>();
+	/** Deliveries go to pi in the order they came, each once `list` has named its sender. */
+	let delivering = Promise.resolve();
 
 	pi.on("session_start", (_event, ctx) => {
 		const actor = ctx.sessionManager.getSessionId();
@@ -69,7 +74,8 @@ export default function (pi: ExtensionAPI) {
 			},
 		});
 		connection = lines;
-		inbox = new Inbox(pi, (line) => lines.send(line));
+		const host = { sendMessage: pi.sendMessage.bind(pi), isIdle: () => ctx.isIdle() };
+		inbox = new Inbox(host, (line) => lines.send(line), (actor) => names.get(actor));
 		me = actor;
 		ui = ctx.ui;
 		statusTimer = setInterval(() => showGoblins(), STATUS_MS);
@@ -86,7 +92,7 @@ export default function (pi: ExtensionAPI) {
 
 	function receive(line: Pushed) {
 		if ("deliver" in line) {
-			inbox?.deliver(line.deliver);
+			deliver(line.deliver);
 			const { body } = line.deliver;
 			if ("report" in body || "down" in body) showGoblins();
 		} else if ("supervision" in line) {
@@ -98,8 +104,20 @@ export default function (pi: ExtensionAPI) {
 	async function listed(): Promise<Listed[]> {
 		if (!connection) throw new Error(OFF_DND);
 		const response = await connection.command("list");
-		if (typeof response === "object" && "actors" in response) return response.actors;
-		throw new Error(`dnd answered list with ${JSON.stringify(response)}`);
+		if (!(typeof response === "object" && "actors" in response)) throw new Error(`dnd answered list with ${JSON.stringify(response)}`);
+		for (const actor of response.actors) names.set(actor.id, actor.name);
+		return response.actors;
+	}
+
+	/** Hands `envelope` to this session's inbox once `list` has named who it's from, unless the session ended meanwhile. */
+	function deliver(envelope: Envelope) {
+		const target = inbox;
+		delivering = delivering
+			.then(() => listed().catch(() => undefined))
+			.then(() => {
+				if (inbox === target) target?.deliver(envelope);
+			})
+			.catch((error: Error) => ui?.notify(`dnd: ${error.message}`, "error"));
 	}
 
 	/** Shows this actor's live goblins in the footer, and nothing while it has none or the daemon is away. */
@@ -114,13 +132,12 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_compact", () => inbox?.release());
 	pi.on("session_compact_failed", () => inbox?.release());
 
-	pi.on("input", (event) => {
-		if (event.source === "extension") inbox?.input(event.text, event.streamingBehavior !== undefined);
+	pi.on("message_start", ({ message }) => {
+		if (message.role === "custom" && message.customType === MESSAGE_TYPE) inbox?.seen((message.details as Delivered).id);
 	});
 
-	pi.on("message_start", (event) => {
-		if (event.message.role === "user") inbox?.seen(textOf(event.message.content));
-	});
+	pi.registerMessageRenderer(MESSAGE_TYPE, renderDelivered);
+	pi.registerMessageRenderer(NOTICE_TYPE, renderDelivered);
 
 	// A run lasts until `agent_settled`, not `agent_end`: pi may go on with a retry or a queued message.
 	pi.on("agent_start", () => connection?.send("started"));
