@@ -125,9 +125,17 @@ away. The extension asks `list` again on every connect, after its own `spawn`, `
 `free` and `adopt`, when a goblin's report or down arrives, and every 10 s for changes made
 elsewhere.
 
-`/dnd` shows the forest `list` returns as a notification, one line per actor indented under
-its parent, with the tree and the branch holding this actor first: ⚫ for a root and 🔴 for
-a goblin, then its name, status and folder's basename, what it's doing, and how many
-background processes it has, if any. What it's doing is the newest `window-title` summary
-in its session file, or else its newest session name, read back from the end of the file
-only as far as needed. pi runs an extension command at once, even mid-run.
+`/dnd` shows the forest `list` returns in the transcript, as a `dnd-forest` entry that pi
+renders but never sends to the model. Each live actor gets a line of aligned columns: its
+name behind its place in the tree (`├─ ` and `└─ ` under its parent, `│  ` carrying deeper
+levels) and ⚫ for a root or 🔴 for a goblin; its status, running in the theme's success
+colour, starting in its warning colour, idle plain; its folder's basename; and what it's
+doing, then `· N bg` when it has background processes. The tree and the branch holding this
+actor come first, and a goblin whose parent isn't live is a root of its own. Every dead
+actor folds into one dimmed line at the bottom, `N dead: name, name, …`, naming as many as
+fit. No line is wider than the width pi renders it at: what an actor is doing is cut first,
+with `…`, then the columns.
+
+What an actor is doing is the newest `window-title` summary in its session file, or else
+its newest session name, read back from the end of the file only as far as needed. pi runs
+an extension command at once, even mid-run.

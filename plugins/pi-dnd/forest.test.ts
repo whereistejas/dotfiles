@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { forestLines, goblinStatus, type Row } from "./forest.ts";
+import { forestLines, goblinStatus, type Paint, type Row } from "./forest.ts";
 import type { Listed, Status } from "./wire.ts";
 
 const none = { force_push: false, subagents: false, tools: "all" as const };
@@ -18,6 +18,11 @@ const actor = (name: string, parent?: string, status: Status = "idle", folder = 
 });
 
 const dead: Status = { dead: { code: 1, tail: [] } };
+
+const plain: Paint = (_tone, text) => text;
+
+/** The name column of each line: what comes before the status. */
+const names = (lines: string[]) => lines.map((line) => line.split(/ +(?:running|starting|idle)/)[0]);
 
 test("the goblin status counts only the actor's own goblins that aren't dead", () => {
 	const actors = [
@@ -41,40 +46,99 @@ test("the goblin status counts only the actor's own goblins that aren't dead", (
 	}
 });
 
-test("the forest shows each actor under its Orc, with its status, folder and what it's doing", () => {
+test("the forest aligns each actor's name under its Orc, status, folder and what it's doing, with its background processes", () => {
 	const rows: Row[] = [
 		{ actor: actor("orc", undefined, "running", "/build/dotfiles"), doing: "Plans the goblin count" },
 		{ actor: { ...actor("docs", "orc"), place: { owned: { dir: "/build/dotfiles-docs", source: "/build/dotfiles" } } }, doing: undefined },
-		{ actor: actor("gone", "docs", dead, "/build/dotfiles-docs"), doing: "Was porting X" },
+		{ actor: actor("scout", "docs", "starting", "/build/dotfiles", 2), doing: undefined },
+		{ actor: actor("porter", "orc", "idle", "/build/porter", 1), doing: "Ports X" },
+		{ actor: actor("other", undefined, "idle", "/build/garden-tool"), doing: "Restores config" },
 	];
 
-	assert.deepEqual(forestLines(rows, "orc"), [
-		"⚫ orc · running · dotfiles · Plans the goblin count",
-		"  🔴 docs · idle · dotfiles-docs",
-		"    🔴 gone · dead · dotfiles-docs · Was porting X",
+	assert.deepEqual(forestLines(rows, "orc", 200, plain), [
+		"⚫ orc          running   dotfiles       Plans the goblin count",
+		"├─ 🔴 docs      idle      dotfiles-docs",
+		"│  └─ 🔴 scout  starting  dotfiles       · 2 bg",
+		"└─ 🔴 porter    idle      porter         Ports X · 1 bg",
+		"⚫ other        idle      garden-tool    Restores config",
 	]);
 });
 
-test("the tree and the branch holding the caller come first, the rest keep their order", () => {
-	const rows: Row[] = ["first", "a", "b", "mine", "me", "c"].map((name) => ({ actor: actor(name, { a: "first", b: "mine", me: "mine", c: "mine" }[name]), doing: undefined }));
+test("a goblin hangs off its Orc's last sibling on blank space, off any other on a rule", () => {
+	const parents: Record<string, string> = { a: "orc", a1: "a", b: "orc", b1: "b", b2: "b1" };
+	const rows: Row[] = ["orc", "a", "a1", "b", "b1", "b2"].map((name) => ({ actor: actor(name, parents[name]), doing: undefined }));
 
-	assert.deepEqual(
-		forestLines(rows, "me").map((line) => line.split(" · ")[0]),
-		["⚫ mine", "  🔴 me", "  🔴 b", "  🔴 c", "⚫ first", "  🔴 a"],
-	);
+	assert.deepEqual(names(forestLines(rows, "orc", 200, plain)), ["⚫ orc", "├─ 🔴 a", "│  └─ 🔴 a1", "└─ 🔴 b", "   └─ 🔴 b1", "      └─ 🔴 b2"]);
+});
+
+test("the tree and the branch holding the caller come first, the rest keep their order", () => {
+	const parents: Record<string, string> = { a: "first", b: "mine", me: "mine", c: "mine" };
+	const rows: Row[] = ["first", "a", "b", "mine", "me", "c"].map((name) => ({ actor: actor(name, parents[name]), doing: undefined }));
+
+	assert.deepEqual(names(forestLines(rows, "me", 200, plain)), ["⚫ mine", "├─ 🔴 me", "├─ 🔴 b", "└─ 🔴 c", "⚫ first", "└─ 🔴 a"]);
 });
 
 test("a goblin whose Orc isn't listed is shown as a root of its own", () => {
 	const rows: Row[] = [{ actor: actor("orphan", "elsewhere"), doing: undefined }];
 
-	assert.deepEqual(forestLines(rows, "me"), ["🔴 orphan · idle · orphan"]);
+	assert.deepEqual(forestLines(rows, "me", 200, plain), ["🔴 orphan  idle  orphan"]);
 });
 
-test("an actor with background processes shows how many", () => {
+test("the dead fold into one line at the bottom, and a goblin whose Orc is dead becomes a root", () => {
 	const rows: Row[] = [
-		{ actor: actor("orc", undefined, "running", "/build/orc", 2), doing: "Builds" },
-		{ actor: actor("scout", "orc", "idle", "/build/scout", 1), doing: undefined },
+		{ actor: actor("orc", undefined, "running"), doing: undefined },
+		{ actor: actor("scout", "orc", dead), doing: "Was scouting" },
+		{ actor: actor("keeper", "orc"), doing: undefined },
+		{ actor: actor("child", "scout"), doing: undefined },
+		{ actor: actor("gone", undefined, dead), doing: undefined },
 	];
 
-	assert.deepEqual(forestLines(rows, "orc"), ["⚫ orc · running · orc · Builds · 2 bg", "  🔴 scout · idle · scout · 1 bg"]);
+	assert.deepEqual(names(forestLines(rows, "orc", 200, plain)), ["⚫ orc", "└─ 🔴 keeper", "🔴 child", "  2 dead: scout, gone"]);
+});
+
+test("the line of dead names as many as fit the width, whole", () => {
+	const rows: Row[] = ["alpha", "bravo", "charlie", "delta", "echo"].map((name) => ({ actor: actor(name, undefined, dead), doing: undefined }));
+	const cases: [number, string][] = [
+		[44, "  5 dead: alpha, bravo, charlie, delta, echo"],
+		[41, "  5 dead: alpha, bravo, charlie, delta, …"],
+		[40, "  5 dead: alpha, bravo, charlie, …"],
+		[8, "  5 dea…"],
+	];
+
+	for (const [width, expected] of cases) {
+		assert.deepEqual([width, forestLines(rows, "me", width, plain)], [width, [expected]]);
+	}
+});
+
+test("what an actor is doing is cut to the width, before its background processes and the columns", () => {
+	const doing = "Plans the goblin count";
+	const cases: [number, number, string][] = [
+		[44, 0, "⚫ orc  running  orc  Plans the goblin count"],
+		[43, 0, "⚫ orc  running  orc  Plans the goblin cou…"],
+		[30, 0, "⚫ orc  running  orc  Plans t…"],
+		[44, 2, "⚫ orc  running  orc  Plans the gobl… · 2 bg"],
+		[12, 0, "⚫ orc  run…"],
+	];
+
+	for (const [width, processes, expected] of cases) {
+		const rows: Row[] = [{ actor: actor("orc", undefined, "running", "/build/orc", processes), doing }];
+		assert.deepEqual([width, processes, forestLines(rows, "orc", width, plain)], [width, processes, [expected]]);
+	}
+});
+
+test("running and starting are painted in their tones, idle stays plain, and the dead line is dimmed", () => {
+	const rows: Row[] = [
+		{ actor: actor("orc", undefined, "running"), doing: undefined },
+		{ actor: actor("scout", "orc", "starting"), doing: undefined },
+		{ actor: actor("porter", "orc", "idle"), doing: undefined },
+		{ actor: actor("gone", "orc", dead), doing: undefined },
+	];
+	const tags: Paint = (tone, text) => `<${tone}>${text}</${tone}>`;
+
+	assert.deepEqual(forestLines(rows, "orc", 200, tags), [
+		"⚫ orc        <running>running</running>   orc",
+		"├─ 🔴 scout   <starting>starting</starting>  scout",
+		"└─ 🔴 porter  idle      porter",
+		"<dead>  1 dead: gone</dead>",
+	]);
 });
