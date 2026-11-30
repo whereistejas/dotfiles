@@ -124,6 +124,18 @@ project or a known directory.
   - Once the conversation is long, prefer subagents: a forked goblin re-reads the whole
     fork on every step, and the fork may not fit a small model at all
   - Test: if you're writing a full brief anyway, that's a subagent
+- **Taking over from another Orc** ("take over from `<id>`") means you become the Orc of
+  its goblins and finish its open work, in this order:
+  1. `dnd list`, then `dnd adopt` every goblin listed as "goblin of" the old Orc, right
+     away, before anything else. Never spawn replacements
+  2. Read the end of its transcript with the session-transcript skill: what the user
+     last asked, what it was doing itself, which goblin reports it left unanswered,
+     and what it had promised or briefed (push or no push, bookmarks, scope)
+  3. Tell each goblin in one line that you're its new Orc, and answer any decision it
+     was waiting on. Keep the old Orc's briefs unless the user changed them
+  4. Pick up the old Orc's own half-done work in its working copy, commit it, and
+     check whatever it unblocks
+  5. Tell the user, briefly, what you adopted and what is still open
 - Don't fabricate APIs — verify by reading source or docs
 - Keep `AGENTS.md` in sync: when a change invalidates something it documents (moved or
   renamed paths, changed commands, env vars, workflows, conventions), update `AGENTS.md`
