@@ -5,7 +5,7 @@ import { type DndParams, describe, type Here, toCommand } from "./tool.ts";
 import type { Actor } from "./wire.ts";
 
 const here = (): Here & { forks: number } => {
-	const counted = { cwd: "/repo", forks: 0, fork: () => `/s/orc/forks/fork-${++counted.forks}.jsonl`, messageId: () => "m1" };
+	const counted = { cwd: "/repo", tools: ["read", "bash", "ffgrep", "fffind", "dnd"], forks: 0, fork: () => `/s/orc/forks/fork-${++counted.forks}.jsonl`, messageId: () => "m1" };
 	return counted;
 };
 
@@ -53,6 +53,28 @@ test("an action missing what it needs fails before anything is forked or sent", 
 		assert.throws(() => toCommand(params, counted), expected);
 		assert.equal(counted.forks, 0);
 	}
+});
+
+test("a tools cap naming a tool pi doesn't have fails the call, naming the close match, before anything is forked", () => {
+	const cases: [DndParams, RegExp][] = [
+		[{ action: "spawn", name: "scout", task: "find X", tools: ["Read", "Bash"] }, /^Error: unknown tool `Read`; did you mean `read`\?\nunknown tool `Bash`; did you mean `bash`\?$/],
+		[{ action: "spawn", name: "scout", task: "find X", fresh: true, tools: ["read", "grep"] }, /^Error: unknown tool `grep`\. Known tools: read, bash, ffgrep, fffind, dnd$/],
+		[{ action: "adopt", target: "goblin-75", tools: ["FFGREP"] }, /^Error: unknown tool `FFGREP`; did you mean `ffgrep`\?$/],
+	];
+
+	for (const [params, expected] of cases) {
+		const counted = here();
+		assert.throws(() => toCommand(params, counted), (error) => expected.test(String(error)));
+		assert.equal(counted.forks, 0);
+	}
+});
+
+test("a tools cap of known tools, or none at all, passes as given", () => {
+	const spawn = toCommand({ action: "spawn", name: "scout", task: "find X", tools: [] }, here());
+	assert.deepEqual((spawn as { spawn: { caps: unknown } }).spawn.caps, { ...none, tools: { only: [] } });
+
+	const adopt = toCommand({ action: "adopt", target: "goblin-75", tools: ["read", "dnd"] }, here());
+	assert.deepEqual(adopt, { adopt: { actor: "goblin-75", caps: { ...none, tools: { only: ["read", "dnd"] } } } });
 });
 
 test("a refusal fails the call, and a listing names each actor's parent", () => {
