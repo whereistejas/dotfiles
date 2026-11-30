@@ -11,8 +11,8 @@ const NAMES = { [ORC]: "orc", [GOBLIN]: "scout" };
 
 type Call = { customType: string; content: string; details: Delivered; turn: string };
 
-/** A pi that queues what it's handed while `busy`, and starts a run with it otherwise. */
-function fake(busy = false) {
+/** A pi that takes what it's handed, but shows nothing in the conversation until told. */
+function fake() {
 	const calls: Call[] = [];
 	const sent: PiLine[] = [];
 	const pi: InboxPi = {
@@ -20,7 +20,6 @@ function fake(busy = false) {
 			assert.equal(display, true);
 			calls.push({ customType, content, details, turn: triggerTurn ? (deliverAs ?? "no mode") : "no turn" });
 		},
-		isIdle: () => !busy,
 	};
 	return { calls, sent, inbox: new Inbox(pi, (line) => sent.push(line)) };
 }
@@ -108,21 +107,12 @@ test("the transcript shows a message's text without the tag around it", () => {
 	}
 });
 
-test("a message pi queues behind a run is accepted only once it reaches the conversation, since pi may drop its queue", () => {
-	const { sent, inbox } = fake(true);
+test("a message is accepted only once it reaches the conversation, since starting a run can fail and pi may drop its queue", () => {
+	const { sent, inbox } = fake();
 	inbox.deliver(envelope("m1", { request: { text: "what's left?", when_busy: "steer" } }));
 	assert.deepEqual(sent, []);
 
 	inbox.seen("m0");
-	inbox.seen("m1");
-	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }]);
-});
-
-test("a message that starts a run is accepted only once it reaches the conversation, since starting can fail", () => {
-	const { sent, inbox } = fake();
-	inbox.deliver(envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user"));
-	assert.deepEqual(sent, []);
-
 	inbox.seen("m1");
 	assert.deepEqual(sent, [{ accepted: "m1" }, { consumed: "m1" }]);
 });
@@ -141,7 +131,7 @@ test("a message pi never took stays unacked, and goes to pi again when the daemo
 });
 
 test("a message that reached the conversation is accepted again when delivered again, not shown twice", () => {
-	const { calls, sent, inbox } = fake(true);
+	const { calls, sent, inbox } = fake();
 	const twice = envelope("m1", { input: { text: "skip the tests", when_busy: "steer" } }, "user");
 	inbox.deliver(twice);
 	inbox.seen("m1");

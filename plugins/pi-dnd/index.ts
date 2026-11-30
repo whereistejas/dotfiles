@@ -70,8 +70,7 @@ export default function (pi: ExtensionAPI) {
 			},
 		});
 		connection = lines;
-		const host = { sendMessage: pi.sendMessage.bind(pi), isIdle: () => ctx.isIdle() };
-		inbox = new Inbox(host, (line) => lines.send(line));
+		inbox = new Inbox({ sendMessage: pi.sendMessage.bind(pi) }, (line) => lines.send(line));
 		me = actor;
 		ui = ctx.ui;
 		statusTimer = setInterval(() => showGoblins(), STATUS_MS);

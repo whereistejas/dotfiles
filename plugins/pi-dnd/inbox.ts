@@ -1,10 +1,8 @@
 import type { ActorId, Envelope, Exit, MessageId, Outcome, PiLine } from "./wire.ts";
 
-/** The parts of pi the inbox uses: its ExtensionAPI's `sendMessage`, and its context's `isIdle`. */
+/** The part of pi the inbox uses: its ExtensionAPI's `sendMessage`. */
 export interface InboxPi {
 	sendMessage(message: { customType: string; content: string; display: true; details: Delivered }, options: { triggerTurn: boolean; deliverAs?: "steer" | "followUp" }): void;
-	/** Whether pi runs nothing, so that a message it's handed starts a run instead of waiting in its queue. */
-	isIdle(): boolean;
 }
 
 /** The custom message types deliveries go in as: notices, which forks leave out, and everything else. */
@@ -92,12 +90,11 @@ export class Inbox {
 			return;
 		}
 
-		// An idle pi starts a run with the message, which can still fail; a busy one queues it on the spot.
-		const queued = !this.pi.isIdle();
+		// Starting a run can fail, and pi's abort and dequeue keys drop a queued message without a word, so a message
+		// is taken only once it reaches the conversation.
 		this.unseen.add(id);
 		const whenBusy = "input" in body ? body.input.when_busy : "request" in body ? body.request.when_busy : "steer";
 		this.pi.sendMessage({ customType: MESSAGE_TYPE, ...message }, { triggerTurn: true, deliverAs: whenBusy === "queue" ? "followUp" : "steer" });
-		if (queued) this.accept(id);
 	}
 }
 

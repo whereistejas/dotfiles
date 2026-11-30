@@ -77,11 +77,10 @@ message's details keep the id, kind, name and state.
 
 pi acknowledges each delivery, and only once pi has it:
 
-1. `accepted(id)` once pi takes the message. `sendMessage` reports no failure to an
-   extension, so the extension asks pi whether it's idle as it hands a message over. A
-   busy pi queues the message on the spot, and it's taken then. An idle one starts a run
-   with it, which can still fail, so it's taken when it reaches the conversation. A notice
-   is taken as soon as it's sent.
+1. `accepted(id)` once pi takes the message, which is when it reaches the conversation.
+   `sendMessage` reports no failure to an extension: an idle pi starts a run with the
+   message, which can fail, and a busy one queues it, and its abort and dequeue keys drop
+   the queue without telling extensions. A notice is taken as soon as it's sent.
 2. `consumed(id)` when the message reaches the conversation (the `message_start` of a
    `dnd-message` whose details carry the id), which is when the model sees it. A notice
    starts no turn and is never consumed.
