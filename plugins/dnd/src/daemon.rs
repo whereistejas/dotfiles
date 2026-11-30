@@ -1919,25 +1919,47 @@ pub(crate) mod tests {
         }
     }
 
+    fn labels_since(daemon: &Daemon<FakeHost>, before: usize) -> Vec<&Call> {
+        daemon.host().calls[before..]
+            .iter()
+            .filter(|call| matches!(call, Call::Label(..)))
+            .collect()
+    }
+
     #[test]
-    fn only_a_pi_the_daemon_did_not_start_is_labelled_on_hello_as_a_root_by_its_registered_name() {
+    fn every_hello_labels_the_pane_by_its_registered_name_as_a_root_or_a_goblin() {
         let mut daemon = new_daemon();
         let first = stranger(&mut daemon, 1, "twin");
         let second = stranger(&mut daemon, 2, "twin");
-        goblin(&mut daemon, &first, "goblin");
-
-        let labelled: Vec<&Call> = daemon
-            .host()
-            .calls
-            .iter()
-            .filter(|call| matches!(call, Call::Label(..)))
-            .collect();
+        let goblin = goblin(&mut daemon, &first, "goblin");
 
         assert_eq!(
-            labelled,
+            labels_since(&daemon, 0),
             [
                 &Call::Label(pane(&first), name("twin"), None),
                 &Call::Label(pane(&second), name("twin-2"), None),
+                &Call::Label(pane(&goblin), name("goblin"), Some(pane(&first))),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pi_reconnecting_to_a_restarted_daemon_is_labelled_again() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+
+        let host = mem::take(daemon.host_mut());
+        let mut daemon = Daemon::restart(host, daemon.state().clone());
+        let before = daemon.host().calls.len();
+        connect(&mut daemon, &goblin);
+        self::orc(&mut daemon, 1);
+
+        assert_eq!(
+            labels_since(&daemon, before),
+            [
+                &Call::Label(pane(&goblin), name("goblin"), Some(pane(&orc))),
+                &Call::Label(pane(&orc), name("orc-1"), None),
             ]
         );
     }
