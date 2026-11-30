@@ -7,6 +7,9 @@
 One topic per message. Several things → several short messages, one at a time, never
 bundled. Assume limited reading bandwidth: never make me ingest and act on a lot at once.
 
+When a goblin's message arrives while something is open with me, keep the reply short and
+end it with "Still open with you: …". I see what you answer a goblin too.
+
 Tone:
 - Show file paths as clickable relative paths: every path relative to the cwd, with
   `:line` when pointing at code, so Neovim's `gF` opens it. Never shorten a path relative
