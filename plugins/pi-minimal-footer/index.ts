@@ -1,10 +1,11 @@
 /**
  * Minimal footer: replaces the built-in footer with a single line
- *   <repo-name> • <work-item> • <jj change | git commit> • <session>  …  ↑in ↓out
+ *   <repo-name> • <work-item> • <jj change | git commit> • <session>  …  <statuses> ↑in ↓out
  * Work item is the first entry of the Obsidian daily note's "tags" property
  * (work item tags, most recent first — see the `worklog` skill's `tags`
  * invariant). The CLI strips the leading "#", so it is re-added for display.
  * Shows "no work item" when not set.
+ * Statuses are other extensions' `setStatus` texts, ordered by key.
  * Hides model id, thinking level, cost, and context %.
  *
  * Rev info is refreshed event-driven by watching jj/git state files so
@@ -189,7 +190,7 @@ export default function (pi: ExtensionAPI) {
 		};
 		watchers = createWatchers(info, scheduleRefresh);
 
-		ctx.ui.setFooter((tui, theme) => {
+		ctx.ui.setFooter((tui, theme, footerData) => {
 			requestRender = () => tui.requestRender();
 
 			return {
@@ -211,7 +212,8 @@ export default function (pi: ExtensionAPI) {
 						}
 					}
 					const fmt = (n: number) => (n < 1000 ? `${n}` : `${(n / 1000).toFixed(1)}k`);
-					const rightText = `↑${fmt(input)} ↓${fmt(output)}`;
+					const statuses = [...footerData.getExtensionStatuses()].sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => `${text} `);
+					const rightText = `${statuses.join("")}↑${fmt(input)} ↓${fmt(output)}`;
 
 					const left = theme.fg("dim", leftText);
 					const rightDim = theme.fg("dim", rightText);

@@ -1,7 +1,7 @@
 # pi-minimal-footer
 
 Replaces pi's footer with one line: repo, work item, jj change or git commit,
-session and token counts.
+session, other extensions' statuses and token counts.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`.
 
