@@ -103,9 +103,11 @@ export interface Exit {
 	tail: string[];
 }
 
-export type Place = { borrowed: string } | { owned: { dir: string; source: string } };
+/** `removed` holds, while closing has the workspace removed, the jj change ids its working copy sat on. */
+export type Place = { borrowed: string } | { owned: { dir: string; source: string; removed?: string[] } };
 
-export type Status = "starting" | "running" | "idle" | { dead: Exit };
+/** An actor is dead once it exited or was closed. */
+export type Status = "starting" | "running" | "idle" | "closed" | { dead: Exit };
 
 export interface Actor {
 	id: ActorId;

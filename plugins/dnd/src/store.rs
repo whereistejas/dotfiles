@@ -101,6 +101,7 @@ pub(crate) mod tests {
             Place::Owned(Workspace {
                 dir: PathBuf::from("/code/repo-idle"),
                 source: PathBuf::from("/code/repo"),
+                removed: None,
             }),
             "rex:block:3".parse().expect("a pane is a Rex block"),
             Supervision::Supervised {
@@ -116,6 +117,22 @@ pub(crate) mod tests {
 
         let mut dead = actor(4, Supervision::Free);
         dead.die(exit());
+
+        let mut closed = Actor::new(
+            id(5),
+            "closed".parse().expect("no whitespace"),
+            SessionFile::try_from(PathBuf::from("/sessions/5.jsonl"))
+                .expect("an absolute .jsonl path"),
+            Place::Owned(Workspace {
+                dir: PathBuf::from("/code/repo-closed"),
+                source: PathBuf::from("/code/repo"),
+                removed: None,
+            }),
+            "rex:block:5".parse().expect("a pane is a Rex block"),
+            Supervision::Free,
+        );
+        closed.workspace_removed(vec!["kpqvunts".parse().expect("a change id")]);
+        closed.close();
 
         let input = Envelope::address(
             outgoing("input", WhenBusy::Steer),
@@ -161,7 +178,7 @@ pub(crate) mod tests {
             .map(|(envelope, delivery)| Tracked { envelope, delivery })
             .collect();
 
-        State::new([orc, goblin, idle, dead], messages)
+        State::new([orc, goblin, idle, dead, closed], messages)
     }
 
     #[test]

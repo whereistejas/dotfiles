@@ -61,4 +61,5 @@ test("a refusal fails the call, and a listing names each actor's parent", () => 
 	const listing = describe({ actors: [{ ...orc, processes: 0 }, { ...goblin, processes: 0 }] });
 	assert.match(listing, /^orc .*running.*free.*\/repo/m);
 	assert.match(listing, /^goblin-75 .*dead.*goblin of orc.*\/repo-goblin-75/m);
+	assert.match(describe({ actors: [{ ...goblin, status: "closed", processes: 0 }] }), /^goblin-75 .* closed /m);
 });

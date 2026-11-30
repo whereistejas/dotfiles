@@ -148,6 +148,7 @@ impl ActorRow {
                 actor.run();
             }
             Status::Dead(exit) => actor.die(exit),
+            Status::Closed => actor.close(),
         }
 
         actor

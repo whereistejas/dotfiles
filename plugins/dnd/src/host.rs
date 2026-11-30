@@ -1,7 +1,7 @@
 //! Everything the daemon core does outside itself, behind one trait so the core can be tested
 //! against a fake.
 //!
-//! [`Host`] adds and removes jj workspaces, prepares sessions, launches, stops and moves the
+//! [`Host`] adds, removes and adds back jj workspaces, prepares sessions, launches, stops and moves the
 //! terminals that run pi, each named by a [`Pane`], finds and ends the processes actors' pis
 //! started, pushes [`DaemonLine`]s to connected pis, and supplies the clock and message ids.
 //! [`Launch`] is what a launch needs; [`HostError`] is how any of it fails.
@@ -23,7 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::actor::{ActorId, Name, Pane, SessionFile, Workspace};
+use crate::actor::{ActorId, ChangeId, Name, Pane, SessionFile, Workspace};
 use crate::command::{Context, Model};
 use crate::message::MessageId;
 use crate::wire::DaemonLine;
@@ -35,8 +35,19 @@ pub trait Host {
     /// commit, so the actor starts from its parent's uncommitted edits too.
     fn add_workspace(&mut self, from: &Path, name: &Name) -> Result<Workspace, HostError>;
 
-    /// Forgets the workspace, keeping its edits in its commit, and deletes its folder.
-    fn remove_workspace(&mut self, workspace: &Workspace) -> Result<(), HostError>;
+    /// Forgets the workspace, keeping its edits in its commit, and deletes its folder. Returns the
+    /// changes its working copy sat on, which [`restore_workspace`](Host::restore_workspace) adds it
+    /// back on.
+    fn remove_workspace(&mut self, workspace: &Workspace) -> Result<Vec<ChangeId>, HostError>;
+
+    /// Adds back, in its folder and under the actor's name, a workspace that was removed while its
+    /// working copy sat on `on`.
+    fn restore_workspace(
+        &mut self,
+        workspace: &Workspace,
+        name: &Name,
+        on: &[ChangeId],
+    ) -> Result<(), HostError>;
 
     /// Writes the session a new actor starts from, with `cwd` as its folder, and returns its id.
     fn session(

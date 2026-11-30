@@ -4,7 +4,8 @@
 //! repo it clones the source's `target/` (APFS clonefile: instant, no extra disk) and starts a
 //! warm-up build in its own process group, so the actor doesn't wait minutes on a cold build.
 //! Removing a workspace stops that group, updates the workspace if it went stale, forgets it (its
-//! edits stay in its commit) and deletes its folder.
+//! edits stay in its commit), deletes its folder and says which changes its working copy sat on;
+//! restoring adds it back in the same folder on those changes, with the same warm-up.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -15,7 +16,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::actor::{Name, Workspace};
+use crate::actor::{ChangeId, Name, Workspace};
 
 use super::HostError;
 
@@ -62,10 +63,25 @@ impl Workspaces {
         if source.join("Cargo.toml").is_file() {
             self.warm_up(&source, &dir)?;
         }
-        Ok(Workspace { dir, source })
+        Ok(Workspace {
+            dir,
+            source,
+            removed: None,
+        })
     }
 
-    pub(super) fn remove(&self, workspace: &Workspace) -> Result<(), HostError> {
+    /// Adds back a workspace [`remove`](Self::remove) removed, in its folder, on the changes it
+    /// returned.
+    pub(super) fn restore(
+        &self,
+        workspace: &Workspace,
+        name: &Name,
+        on: &[ChangeId],
+    ) -> Result<(), HostError> {
+        todo!("restore {workspace:?} as {name} on {on:?}")
+    }
+
+    pub(super) fn remove(&self, workspace: &Workspace) -> Result<Vec<ChangeId>, HostError> {
         let dir = fs::canonicalize(&workspace.dir)
             .map_err(|error| HostError::io(&workspace.dir, error))?;
         let listed = run(
@@ -98,7 +114,8 @@ impl Workspaces {
         // commit first.
         run("jj", &dir, ["workspace", "update-stale"])?;
         run("jj", &dir, ["workspace", "forget", name])?;
-        fs::remove_dir_all(&dir).map_err(|error| HostError::io(&dir, error))
+        fs::remove_dir_all(&dir).map_err(|error| HostError::io(&dir, error))?;
+        todo!("the changes {} sat on", dir.display())
     }
 }
 
@@ -223,7 +240,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    use crate::actor::{Name, Workspace};
+    use crate::actor::{ChangeId, Name, Workspace};
     use crate::host::tests::Scratch;
 
     use super::{Workspaces, signal};
@@ -286,6 +303,7 @@ mod tests {
             Workspace {
                 dir: dir.clone(),
                 source: repo.clone(),
+                removed: None,
             }
         );
         assert!(dir.join("uncommitted").is_file());
@@ -413,6 +431,7 @@ mod tests {
         let workspace = Workspace {
             dir: repo.clone(),
             source: repo.clone(),
+            removed: None,
         };
 
         let removed = Workspaces::new("false").remove(&workspace);
@@ -420,5 +439,71 @@ mod tests {
         assert!(removed.is_err());
         assert!(repo.is_dir());
         assert_eq!(workspace_names(&repo), ["default"]);
+    }
+
+    fn change_ids(repo: &Path, revset: &str) -> Vec<ChangeId> {
+        jj(
+            repo,
+            &[
+                "log",
+                "--no-graph",
+                "-r",
+                revset,
+                "-T",
+                "change_id ++ \"\\n\"",
+            ],
+        )
+        .lines()
+        .map(|line| line.parse().expect("jj prints change ids"))
+        .collect()
+    }
+
+    #[test]
+    fn removal_says_the_change_the_working_copy_sat_on_or_its_parent_when_jj_drops_it() {
+        let cases = [("uncommitted edits", false), ("committed work", true)];
+
+        for (case, commits) in cases {
+            let scratch = Scratch::new();
+            let repo = repo(&scratch, &[]);
+            let workspaces = Workspaces::new("false");
+            let workspace = workspaces
+                .add(&repo, &name("goblin"))
+                .expect("the workspace is added");
+            fs::write(workspace.dir.join("work"), "").expect("the workspace is writable");
+            if commits {
+                jj(&workspace.dir, &["commit", "-m", "work"]);
+            }
+            let kept = change_ids(&workspace.dir, if commits { "@-" } else { "@" });
+
+            let on = workspaces
+                .remove(&workspace)
+                .expect("the workspace is removed");
+
+            assert_eq!((case, &on), (case, &kept));
+            assert_eq!((case, change_ids(&repo, on[0].as_str())), (case, kept));
+        }
+    }
+
+    #[test]
+    fn a_removed_workspace_is_added_back_in_its_folder_on_its_changes() {
+        let scratch = Scratch::new();
+        let repo = repo(&scratch, &[]);
+        let workspaces = Workspaces::new("false");
+        let workspace = workspaces
+            .add(&repo, &name("goblin"))
+            .expect("the workspace is added");
+        fs::write(workspace.dir.join("work"), "").expect("the workspace is writable");
+        jj(&workspace.dir, &["commit", "-m", "work"]);
+        let on = workspaces
+            .remove(&workspace)
+            .expect("the workspace is removed");
+
+        workspaces
+            .restore(&workspace, &name("goblin"), &on)
+            .expect("the workspace is added back");
+
+        assert!(workspace.dir.join("work").is_file());
+        assert_eq!(workspace_names(&repo), ["default", "goblin"]);
+        assert_eq!(change_ids(&workspace.dir, "@-"), on);
     }
 }

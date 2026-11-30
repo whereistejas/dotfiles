@@ -5,7 +5,9 @@
 //! and free. [`Supervision`] is the actor's one edge in the tree: free, or supervised by a parent
 //! under [`Caps`]. Only the child stores the edge, so an Orc's goblins are the actors whose parent
 //! it is. [`Place`] says whether the actor owns its folder as a [`Workspace`] or borrows one, and
-//! [`Status`] tracks its process, and whether its pi is in a run.
+//! [`Status`] tracks its process, and whether its pi is in a run. A closed actor stays, dead, until
+//! it's forgotten; its workspace, removed, keeps the [`ChangeId`]s it sat on, so a resume can add
+//! it back.
 //!
 //! ```text
 //!            Orc (Free)
@@ -286,12 +288,22 @@ impl Actor {
         self.status = Status::Dead(exit);
     }
 
+    /// Closing removed the workspace it owns, whose working copy sat on `on`.
+    pub fn workspace_removed(&mut self, on: Vec<ChangeId>) {
+        todo!("keep {on:?}")
+    }
+
+    /// Its pi was stopped, and its workspace removed if it owns one.
+    pub fn close(&mut self) {
+        todo!()
+    }
+
     /// The daemon restarted: a live actor waits for its pi to say hello again. A dead one stays
     /// dead.
     pub fn await_hello(&mut self) {
         match self.status {
             Status::Idle | Status::Running => self.status = Status::Starting,
-            Status::Starting | Status::Dead(_) => {}
+            Status::Starting | Status::Dead(_) | Status::Closed => {}
         }
     }
 
@@ -305,7 +317,7 @@ impl Actor {
     pub fn is_connected(&self) -> bool {
         match self.status {
             Status::Idle | Status::Running => true,
-            Status::Starting | Status::Dead(_) => false,
+            Status::Starting | Status::Dead(_) | Status::Closed => false,
         }
     }
 }
@@ -329,7 +341,8 @@ pub enum Place {
     /// A folder the actor doesn't own: its Orc's for a read-only goblin, or wherever the user
     /// started pi.
     Borrowed(PathBuf),
-    /// A jj workspace made for the actor. Closing the actor removes it.
+    /// A jj workspace made for the actor. Closing the actor removes it, and resuming it adds it
+    /// back.
     Owned(Workspace),
 }
 
@@ -347,7 +360,56 @@ pub struct Workspace {
     pub dir: PathBuf,
     /// The workspace it was added from, where its commits get integrated.
     pub source: PathBuf,
+    /// While closing has it removed, the changes its working copy sat on, which resuming adds it
+    /// back on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<Vec<ChangeId>>,
 }
+
+/// A jj change, by the id that stays the same as the change is rewritten, as jj writes it: letters
+/// from `k` to `z`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ChangeId(String);
+
+impl ChangeId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for ChangeId {
+    type Err = ChangeIdError;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        todo!("parse {id}")
+    }
+}
+
+impl TryFrom<String> for ChangeId {
+    type Error = ChangeIdError;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        id.parse()
+    }
+}
+
+impl From<ChangeId> for String {
+    fn from(id: ChangeId) -> Self {
+        id.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeIdError(String);
+
+impl Display for ChangeIdError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?} isn't a jj change id", self.0)
+    }
+}
+
+impl Error for ChangeIdError {}
 
 /// Where an actor's pi runs: the Rex block of its terminal, written `rex:<block id>`, like
 /// `rex:block:01a2…`. dnd drives Rex only, so a pane anywhere else doesn't parse.
@@ -476,6 +538,15 @@ pub enum Status {
     Running,
     Idle,
     Dead(Exit),
+    /// Dead because it was closed. Only forgetting drops it.
+    Closed,
+}
+
+impl Status {
+    /// Whether its pi is gone, having exited or been closed, so only a resume brings it back.
+    pub fn is_dead(&self) -> bool {
+        todo!()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -491,7 +562,10 @@ pub(crate) mod tests {
 
     use uuid::Uuid;
 
-    use super::{Actor, ActorId, Caps, Pane, PaneError, Place, SessionFile, Supervision, Tools};
+    use super::{
+        Actor, ActorId, Caps, ChangeId, Exit, Pane, PaneError, Place, SessionFile, Status,
+        Supervision, Tools, Workspace,
+    };
 
     pub(crate) fn id(n: u128) -> ActorId {
         ActorId::from(Uuid::from_u128(n))
@@ -662,6 +736,71 @@ pub(crate) mod tests {
                 (case, frees, frees)
             );
         }
+    }
+
+    #[test]
+    fn a_change_id_is_letters_from_k_to_z() {
+        let cases = [
+            ("kpqvunts", true),
+            ("zzzzzzzz", true),
+            ("", false),
+            ("abc123", false),
+            ("kpq vunts", false),
+        ];
+
+        for (input, parses) in cases {
+            assert_eq!((input, input.parse::<ChangeId>().is_ok()), (input, parses));
+        }
+    }
+
+    #[test]
+    fn an_exited_or_closed_actor_is_dead() {
+        let exit = Exit {
+            code: None,
+            tail: Vec::new(),
+        };
+        let cases = [
+            (Status::Starting, false),
+            (Status::Running, false),
+            (Status::Idle, false),
+            (Status::Dead(exit), true),
+            (Status::Closed, true),
+        ];
+
+        for (status, dead) in cases {
+            assert_eq!((&status, status.is_dead()), (&status, dead));
+        }
+    }
+
+    #[test]
+    fn closing_an_owner_keeps_its_workspace_as_removed_on_its_changes() {
+        let on = vec!["kpqvunts".parse::<ChangeId>().expect("a change id")];
+        let mut owner = goblin_of(1);
+        owner.place = Place::Owned(Workspace {
+            dir: PathBuf::from("/code/repo-owner"),
+            source: PathBuf::from("/code/repo"),
+            removed: None,
+        });
+
+        owner.workspace_removed(on.clone());
+        owner.close();
+
+        let Place::Owned(workspace) = owner.place() else {
+            panic!("the owner still owns its workspace");
+        };
+        assert_eq!(
+            (workspace.removed.as_ref(), owner.status()),
+            (Some(&on), &Status::Closed)
+        );
+
+        owner.restart("rex:block:9".parse().expect("a pane"));
+        let Place::Owned(workspace) = owner.place() else {
+            panic!("the owner still owns its workspace");
+        };
+        assert_eq!(
+            (workspace.removed.as_ref(), owner.status()),
+            (None, &Status::Starting)
+        );
     }
 
     #[test]

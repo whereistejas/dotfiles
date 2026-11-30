@@ -225,7 +225,7 @@ impl<H: Host> Daemon<H> {
         match place {
             Place::Borrowed(_) => error,
             Place::Owned(workspace) => match self.host.remove_workspace(workspace) {
-                Ok(()) => error,
+                Ok(_) => error,
                 Err(removing) => HostError(format!(
                     "{error}; removing its workspace failed too: {removing}"
                 )),
@@ -322,7 +322,9 @@ impl<H: Host> Daemon<H> {
             self.host.stop(actor.pane())?;
             match actor.place() {
                 Place::Borrowed(_) => {}
-                Place::Owned(workspace) => self.host.remove_workspace(workspace)?,
+                Place::Owned(workspace) => {
+                    self.host.remove_workspace(workspace)?;
+                }
             }
             self.unregister(&id);
         }
@@ -737,7 +739,8 @@ pub(crate) mod tests {
     use uuid::Uuid;
 
     use crate::actor::{
-        Actor, ActorId, Caps, Exit, Name, Pane, Place, SessionFile, Status, Supervision, Workspace,
+        Actor, ActorId, Caps, ChangeId, Exit, Name, Pane, Place, SessionFile, Status, Supervision,
+        Workspace,
     };
     use crate::command::{ActorCommand, Context, Folder, Spawn, Target, UserCommand};
     use crate::host::process::{Pid, Snapshot};
@@ -765,6 +768,8 @@ pub(crate) mod tests {
     enum Call {
         AddWorkspace(Name),
         RemoveWorkspace(PathBuf),
+        /// A workspace's folder, and the changes it's added back on.
+        RestoreWorkspace(PathBuf, Vec<ChangeId>),
         Launch(ActorId),
         Stop(Pane),
         /// A pane, and the pane it moves beside.
@@ -802,6 +807,7 @@ pub(crate) mod tests {
                     }
                     Call::AddWorkspace(_)
                     | Call::RemoveWorkspace(_)
+                    | Call::RestoreWorkspace(..)
                     | Call::Launch(_)
                     | Call::Stop(_)
                     | Call::Rehome(..)
@@ -820,6 +826,7 @@ pub(crate) mod tests {
                     }
                     Call::AddWorkspace(_)
                     | Call::RemoveWorkspace(_)
+                    | Call::RestoreWorkspace(..)
                     | Call::Launch(_)
                     | Call::Stop(_)
                     | Call::Rehome(..)
@@ -845,12 +852,24 @@ pub(crate) mod tests {
             Ok(Workspace {
                 dir: from.with_file_name(format!("repo-{}", String::from(name.clone()))),
                 source: from.to_owned(),
+                removed: None,
             })
         }
 
-        fn remove_workspace(&mut self, workspace: &Workspace) -> Result<(), HostError> {
+        fn remove_workspace(&mut self, workspace: &Workspace) -> Result<Vec<ChangeId>, HostError> {
             self.calls
                 .push(Call::RemoveWorkspace(workspace.dir.clone()));
+            Ok(sat_on())
+        }
+
+        fn restore_workspace(
+            &mut self,
+            workspace: &Workspace,
+            _: &Name,
+            on: &[ChangeId],
+        ) -> Result<(), HostError> {
+            self.calls
+                .push(Call::RestoreWorkspace(workspace.dir.clone(), on.to_vec()));
             Ok(())
         }
 
@@ -918,6 +937,11 @@ pub(crate) mod tests {
             let n = self.next();
             MessageId::new(format!("daemon-{n}"))
         }
+    }
+
+    /// The changes the fake says every workspace's working copy sat on when it was removed.
+    fn sat_on() -> Vec<ChangeId> {
+        vec!["kpqvunts".parse().expect("a change id")]
     }
 
     fn pane(actor: &ActorId) -> Pane {
@@ -1144,6 +1168,7 @@ pub(crate) mod tests {
         let workspace = Workspace {
             dir: PathBuf::from("/code/repo-owner"),
             source: PathBuf::from("/code/repo"),
+            removed: None,
         };
         assert_eq!(
             find(&mut daemon, &owned).expect("listed").place(),
@@ -1174,7 +1199,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_name_is_taken_until_its_actor_is_closed() {
+    fn a_name_is_taken_until_its_actor_is_forgotten() {
         let mut daemon = new_daemon();
         let first = start(&mut daemon, "twin", repo()).expect("the start succeeds");
 
@@ -1192,8 +1217,16 @@ pub(crate) mod tests {
         daemon
             .from_user(UserCommand::Close(Target::Id(first)))
             .expect("the user closes anything");
-        let after_close = start(&mut daemon, "twin", repo());
-        assert!(after_close.is_ok(), "{after_close:?}");
+        assert_eq!(
+            start(&mut daemon, "twin", repo()),
+            Err(Refusal::NameTaken(name("twin")))
+        );
+
+        daemon
+            .from_user(UserCommand::Forget(Target::Id(first)))
+            .expect("a closed actor is forgotten");
+        let after_forget = start(&mut daemon, "twin", repo());
+        assert!(after_forget.is_ok(), "{after_forget:?}");
     }
 
     #[test]
@@ -1817,7 +1850,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn close_stops_goblins_bottom_up_and_removes_only_owned_workspaces() {
+    fn close_stops_goblins_bottom_up_removes_only_owned_workspaces_and_keeps_them_closed() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
         let owner = connected(
@@ -1844,7 +1877,122 @@ pub(crate) mod tests {
             Call::Stop(pane(&orc)),
         ];
         assert_eq!(daemon.host().effects()[before..], expected);
-        assert_eq!(listed(&mut daemon), []);
+        let kept: Vec<(ActorId, Status)> = listed(&mut daemon)
+            .iter()
+            .map(|actor| (*actor.id(), actor.status().clone()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                (owner, Status::Closed),
+                (reader, Status::Closed),
+                (orc, Status::Closed)
+            ]
+        );
+        let workspace = Workspace {
+            dir: PathBuf::from("/code/repo-owner"),
+            source: PathBuf::from("/code/repo"),
+            removed: Some(sat_on()),
+        };
+        assert_eq!(
+            find(&mut daemon, &owner).expect("listed").place(),
+            &Place::Owned(workspace)
+        );
+    }
+
+    #[test]
+    fn a_closed_actor_resumes_by_name_or_id_in_its_workspace_added_back_on_its_changes() {
+        let cases = [
+            ("by name", Target::Name(name("owner"))),
+            ("by id", Target::Id(ActorId::from(Uuid::from_u128(1)))),
+        ];
+
+        for (case, target) in cases {
+            let mut daemon = new_daemon();
+            let orc = orc(&mut daemon, 1);
+            let owner = connected(&mut daemon, &orc, "owner", new_workspace(), Caps::default());
+            daemon
+                .from_actor(&orc, ActorCommand::Close(Target::Id(owner)))
+                .expect("an Orc closes its goblin");
+            let before = daemon.host().effects().len();
+
+            let resumed = daemon.from_actor(&orc, ActorCommand::Resume(target));
+
+            assert_eq!((case, resumed), (case, Ok(Response::Done)));
+            assert_eq!(
+                (case, &daemon.host().effects()[before..]),
+                (
+                    case,
+                    &[
+                        Call::RestoreWorkspace(PathBuf::from("/code/repo-owner"), sat_on()),
+                        Call::Launch(owner),
+                    ][..]
+                )
+            );
+            let actor = find(&mut daemon, &owner).expect("listed");
+            let workspace = Workspace {
+                dir: PathBuf::from("/code/repo-owner"),
+                source: PathBuf::from("/code/repo"),
+                removed: None,
+            };
+            assert_eq!(
+                (case, actor.place(), actor.status()),
+                (case, &Place::Owned(workspace), &Status::Starting)
+            );
+            assert_eq!(
+                (case, &daemon.host().launched[&owner].cwd),
+                (case, &PathBuf::from("/code/repo-owner"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_launch_on_resume_removes_the_workspace_it_added_back_and_keeps_the_actor_closed() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let owner = connected(&mut daemon, &orc, "owner", new_workspace(), Caps::default());
+        daemon
+            .from_user(UserCommand::Close(Target::Id(owner)))
+            .expect("the user closes anything");
+        daemon.host_mut().failing_launch = true;
+        let before = daemon.host().effects().len();
+
+        let resumed = daemon.from_user(UserCommand::Resume(Target::Id(owner)));
+
+        assert!(matches!(resumed, Err(Refusal::Host(_))), "{resumed:?}");
+        assert_eq!(
+            daemon.host().effects()[before..],
+            [
+                Call::RestoreWorkspace(PathBuf::from("/code/repo-owner"), sat_on()),
+                Call::RemoveWorkspace(PathBuf::from("/code/repo-owner")),
+            ]
+        );
+        let actor = find(&mut daemon, &owner).expect("listed");
+        let Place::Owned(workspace) = actor.place() else {
+            panic!("the owner keeps its workspace");
+        };
+        assert_eq!(
+            (actor.status(), workspace.removed.as_ref()),
+            (&Status::Closed, Some(&sat_on()))
+        );
+    }
+
+    #[test]
+    fn a_closed_goblins_pi_exiting_leaves_it_closed_and_tells_its_parent_nothing() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        daemon
+            .from_actor(&orc, ActorCommand::Close(Target::Id(goblin)))
+            .expect("an Orc closes its goblin");
+
+        daemon.exited(&goblin, exit());
+
+        assert_eq!(
+            find(&mut daemon, &goblin).expect("listed").status(),
+            &Status::Closed
+        );
+        assert_eq!(daemon.host().bodies_to(&orc), []);
     }
 
     #[test]
@@ -1980,10 +2128,14 @@ pub(crate) mod tests {
         assert!(matches!(closed, Err(Refusal::Host(_))), "{closed:?}");
         let left: BTreeSet<ActorId> = listed(&mut daemon)
             .iter()
+            .filter(|actor| !actor.status().is_dead())
             .map(|actor| *actor.id())
             .collect();
         assert_eq!(left, BTreeSet::from([orc, middle]));
-        assert!(find(&mut daemon, &leaf).is_none());
+        assert_eq!(
+            find(&mut daemon, &leaf).expect("listed").status(),
+            &Status::Closed
+        );
     }
 
     #[test]
@@ -2030,9 +2182,14 @@ pub(crate) mod tests {
         daemon.exited(&orphaning, exit());
         let dead = goblin(&mut daemon, &orc, "dead");
         daemon.exited(&dead, exit());
+        let closed = goblin(&mut daemon, &orc, "closed");
+        daemon
+            .from_actor(&orc, ActorCommand::Close(Target::Id(closed)))
+            .expect("an Orc closes its goblin");
 
         let cases = [
             ("a live actor", live, Err(Refusal::Alive(live))),
+            ("a closed actor", closed, Ok(Response::Done)),
             (
                 "a dead actor with a live goblin",
                 orphaning,
@@ -2066,6 +2223,7 @@ pub(crate) mod tests {
                 Call::Push(to, DaemonLine::Renamed(name)) if *to == id => Some(name.clone()),
                 Call::AddWorkspace(_)
                 | Call::RemoveWorkspace(_)
+                | Call::RestoreWorkspace(..)
                 | Call::Launch(_)
                 | Call::Stop(_)
                 | Call::Rehome(..)
@@ -2119,6 +2277,7 @@ pub(crate) mod tests {
                 Call::Push(to, line) if *to == goblin => Some(line),
                 Call::AddWorkspace(_)
                 | Call::RemoveWorkspace(_)
+                | Call::RestoreWorkspace(..)
                 | Call::Launch(_)
                 | Call::Stop(_)
                 | Call::Rehome(..)

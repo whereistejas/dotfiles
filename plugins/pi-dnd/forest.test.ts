@@ -30,6 +30,7 @@ test("the goblin status counts only the actor's own goblins that aren't dead", (
 		actor("scout", "orc", "running"),
 		actor("porter", "orc", "starting"),
 		actor("gone", "orc", dead),
+		actor("shut", "orc", "closed"),
 		actor("grandgoblin", "scout"),
 		actor("other"),
 		actor("stranger", "other"),
@@ -84,16 +85,17 @@ test("a goblin whose Orc isn't listed is shown as a root of its own", () => {
 	assert.deepEqual(forestLines(rows, "me", 200, plain), ["🔴 orphan  idle  orphan"]);
 });
 
-test("the dead fold into one line at the bottom, and a goblin whose Orc is dead becomes a root", () => {
+test("the dead and the closed fold into one line at the bottom, and a goblin whose Orc is dead becomes a root", () => {
 	const rows: Row[] = [
 		{ actor: actor("orc", undefined, "running"), doing: undefined },
 		{ actor: actor("scout", "orc", dead), doing: "Was scouting" },
 		{ actor: actor("keeper", "orc"), doing: undefined },
 		{ actor: actor("child", "scout"), doing: undefined },
 		{ actor: actor("gone", undefined, dead), doing: undefined },
+		{ actor: actor("shut", "orc", "closed"), doing: undefined },
 	];
 
-	assert.deepEqual(names(forestLines(rows, "orc", 200, plain)), ["⚫ orc", "└─ 🔴 keeper", "🔴 child", "  2 dead: scout, gone"]);
+	assert.deepEqual(names(forestLines(rows, "orc", 200, plain)), ["⚫ orc", "└─ 🔴 keeper", "🔴 child", "  3 dead: scout, gone, shut"]);
 });
 
 test("the line of dead names as many as fit the width, whole", () => {

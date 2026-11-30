@@ -16,7 +16,7 @@ use std::time::SystemTime;
 
 use uuid::Uuid;
 
-use crate::actor::{ActorId, Name, Pane, SessionFile, Workspace};
+use crate::actor::{ActorId, ChangeId, Name, Pane, SessionFile, Workspace};
 use crate::command::Context;
 use crate::message::MessageId;
 use crate::terminal::Terminals;
@@ -52,8 +52,17 @@ impl<T: Terminals> Host for LocalHost<T> {
         self.workspaces.add(from, name)
     }
 
-    fn remove_workspace(&mut self, workspace: &Workspace) -> Result<(), HostError> {
+    fn remove_workspace(&mut self, workspace: &Workspace) -> Result<Vec<ChangeId>, HostError> {
         self.workspaces.remove(workspace)
+    }
+
+    fn restore_workspace(
+        &mut self,
+        workspace: &Workspace,
+        name: &Name,
+        on: &[ChangeId],
+    ) -> Result<(), HostError> {
+        self.workspaces.restore(workspace, name, on)
     }
 
     fn session(
