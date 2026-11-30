@@ -362,8 +362,8 @@ adoption waits for the session to notice it.
 
 ## Scenarios
 
-1. **Search, steered (the original ask).** "Find every place Beacon reads
-   `src_db_default`." The agent calls `branch start` with name `scout-srcdb` and
+1. **Search, steered (the original ask).** "Find every place we read the
+   default database name." The agent calls `branch start` with name `scout-srcdb` and
    returns at once. Two minutes later: "what's it found so far?" → `peek`. "Skip
    tests, also check wst-master" → `steer`. The report lands; the agent uses it in
    its next answer.

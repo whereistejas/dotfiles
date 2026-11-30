@@ -58,7 +58,7 @@ show-cryptographic-signatures = true
 default-command = "status"
 
 [git]
-# The `local:` commit (work identity, Beacon notes in config/pi/agent/AGENTS.md)
+# The `local:` commit (work identity, work notes in config/pi/agent/AGENTS.md)
 # must never reach a remote.
 # Keep the *matched* commit (not this one) at the top of the stack: private-commits
 # also blocks pushing any descendant, so if it sinks to the bottom nothing is pushable.
