@@ -26,7 +26,12 @@ test("each action becomes its command", () => {
 		[{ action: "resume", target: "goblin-75" }, { resume: "goblin-75" }],
 		[{ action: "send", target: "goblin-75", message: "skip the tests", when_busy: "queue" }, { send: { to: "goblin-75", message: { id: "m1", text: "skip the tests", when_busy: "queue" } } }],
 		[{ action: "peek", target: "goblin-75" }, { peek: "goblin-75" }],
-		[{ action: "list" }, "list"],
+		[{ action: "list" }, { list: {} }],
+		[
+			{ action: "list", cwd: "../repo-scout", name: "shop-*", status: "live", under: "orc" },
+			{ list: { cwd: "/repo-scout", name: "shop-*", status: "live", under: "orc" } },
+		],
+		[{ action: "list", cwd: "/code", name: " " }, { list: { cwd: "/code" } }],
 		[{ action: "close", target: "goblin-75" }, { close: "goblin-75" }],
 	];
 

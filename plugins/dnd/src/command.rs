@@ -9,7 +9,7 @@
 //! [`UserCommand::Forget`].
 //!
 //! A [`Spawn`] says what to start: a [`Context`] (a fork pi wrote, or nothing) in a [`Folder`]
-//! (borrowed, or a new jj workspace).
+//! (borrowed, or a new jj workspace). A [`Filter`] says which actors `list` shows.
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
@@ -19,7 +19,7 @@ use std::str::FromStr;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::actor::{ActorId, Caps, Name, NameError, SessionFile};
+use crate::actor::{Actor, ActorId, Caps, Name, NameError, SessionFile, Status};
 use crate::message::Outgoing;
 
 /// What the user asks, one command per connection.
@@ -36,7 +36,7 @@ pub enum UserCommand {
         message: Outgoing,
     },
     Peek(Target),
-    List,
+    List(Filter),
     /// Closes the actor's goblins, bottom-up, then stops the actor and removes its workspace if it
     /// owns one. They stay registered, closed, until forgotten.
     Close(Target),
@@ -70,7 +70,7 @@ pub enum ActorCommand {
         message: Outgoing,
     },
     Peek(Target),
-    List,
+    List(Filter),
     /// Only an ancestor may.
     Close(Target),
 }
@@ -100,6 +100,60 @@ impl TryFrom<String> for Target {
 
     fn try_from(target: String) -> Result<Self, Self::Error> {
         target.parse()
+    }
+}
+
+/// Which actors `list` shows: those every filter given admits.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Filter {
+    /// Actors whose folder, or whose workspace's source repo, is this folder or under it.
+    pub cwd: Option<PathBuf>,
+    pub name: Option<Glob>,
+    pub status: Option<StatusFilter>,
+    /// The actor and its goblins, all the way down. The daemon resolves it.
+    pub under: Option<Target>,
+}
+
+impl Filter {
+    /// Whether the actor passes the filters it answers on its own: `cwd`, `name` and `status`.
+    pub fn admits(&self, actor: &Actor) -> bool {
+        todo!("admit {actor:?}")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusFilter {
+    /// Not dead: starting, running or idle.
+    Live,
+    Running,
+    Idle,
+    /// Exited or closed.
+    Dead,
+}
+
+impl StatusFilter {
+    fn admits(self, status: &Status) -> bool {
+        todo!("admit {status:?}")
+    }
+}
+
+/// A pattern over names: `*` matches any run of characters, `?` any one, and every other
+/// character itself.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub struct Glob(String);
+
+impl Glob {
+    pub fn matches(&self, name: &Name) -> bool {
+        todo!("match {name}")
+    }
+}
+
+impl From<String> for Glob {
+    fn from(glob: String) -> Self {
+        Self(glob)
     }
 }
 
@@ -256,9 +310,11 @@ pub struct UnknownThinking;
 mod tests {
     use uuid::Uuid;
 
+    use std::path::PathBuf;
+
     use crate::actor::{ActorId, NameError};
 
-    use super::{Model, ModelError, Target, Thinking};
+    use super::{Filter, Glob, Model, ModelError, StatusFilter, Target, Thinking, UserCommand};
 
     #[test]
     fn a_model_parses_into_provider_id_and_thinking() {
@@ -314,6 +370,54 @@ mod tests {
 
         for (input, expected) in cases {
             assert_eq!((input, input.parse::<Target>()), (input, expected));
+        }
+    }
+
+    #[test]
+    fn a_glob_matches_any_run_for_a_star_one_character_for_a_question_mark_and_itself_otherwise() {
+        let cases = [
+            ("shop-*", "shop-auth", true),
+            ("shop-*", "shop-", true),
+            ("shop-*", "shop", false),
+            ("*-db", "shop-db", true),
+            ("*-db", "shop-dbx", false),
+            ("?cout", "scout", true),
+            ("?cout", "cout", false),
+            ("s*t*t", "scout-test", true),
+            ("scout", "scout", true),
+            ("scout", "scout-2", false),
+            ("*", "anything", true),
+        ];
+
+        for (glob, name, matches) in cases {
+            let observed = Glob::from(glob.to_owned()).matches(&name.parse().expect("a name"));
+            assert_eq!((glob, name, observed), (glob, name, matches));
+        }
+    }
+
+    #[test]
+    fn list_takes_optional_filters_and_refuses_unknown_ones() {
+        let all = Filter {
+            cwd: Some(PathBuf::from("/code/repo")),
+            name: Some(Glob::from("shop-*".to_owned())),
+            status: Some(StatusFilter::Live),
+            under: Some(Target::Name("orc".parse().expect("a name"))),
+        };
+        let cases = [
+            (r#"{"list":{}}"#, Some(UserCommand::List(Filter::default()))),
+            (
+                r#"{"list":{"cwd":"/code/repo","name":"shop-*","status":"live","under":"orc"}}"#,
+                Some(UserCommand::List(all)),
+            ),
+            (r#"{"list":{"status":"asleep"}}"#, None),
+            (r#"{"list":{"colour":"red"}}"#, None),
+        ];
+
+        for (line, expected) in cases {
+            assert_eq!(
+                (line, serde_json::from_str::<UserCommand>(line).ok()),
+                (line, expected)
+            );
         }
     }
 }

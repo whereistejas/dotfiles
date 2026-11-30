@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn a_user_command_gets_one_response_then_its_connection_closes() {
         let cases = [
-            (json!({"command": "list"}), json!({"actors": []})),
+            (json!({"command": {"list": {}}}), json!({"actors": []})),
             (
                 json!({"command": {"close": "nobody"}}),
                 json!({"refused": "no actor is named \"nobody\""}),

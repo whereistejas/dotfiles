@@ -25,7 +25,7 @@ export type UserCommand =
 	| { resume: string }
 	| { send: { to: string; message: Outgoing } }
 	| { peek: string }
-	| "list"
+	| { list: ListFilter }
 	| { close: string }
 	| { forget: string };
 
@@ -62,8 +62,21 @@ export type ActorCommand =
 	| { resume: string }
 	| { send: { to: string; message: Outgoing } }
 	| { peek: string }
-	| "list"
+	| { list: ListFilter }
 	| { close: string };
+
+export const LIST_STATUSES = ["live", "running", "idle", "dead"] as const;
+
+/** Which actors `list` shows: those every filter given admits. */
+export interface ListFilter {
+	/** Actors whose folder, or whose workspace's source repo, is this absolute folder or under it. */
+	cwd?: string;
+	/** A glob over names: `*` matches any run of characters, `?` any one. */
+	name?: string;
+	status?: (typeof LIST_STATUSES)[number];
+	/** An actor and its goblins, all the way down, by name or id. */
+	under?: string;
+}
 
 export interface Caps {
 	force_push: boolean;

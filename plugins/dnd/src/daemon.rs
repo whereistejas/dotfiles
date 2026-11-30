@@ -26,7 +26,7 @@ use crate::actor::{
     Actor, ActorId, Author, CannotFree, Caps, Exit, Name, Pane, Place, Status, Supervision,
     Workspace,
 };
-use crate::command::{ActorCommand, Folder, Spawn, Target, UserCommand};
+use crate::command::{ActorCommand, Filter, Folder, Spawn, Target, UserCommand};
 use crate::host::process::Pid;
 use crate::host::{Host, HostError, Launch};
 use crate::message::{Body, Delivery, Envelope, MessageId, Notice, Outcome, Outgoing, Tracked};
@@ -108,7 +108,7 @@ impl<H: Host> Daemon<H> {
             UserCommand::Resume(target) => self.resume(&target),
             UserCommand::Send { to, message } => self.send(&to, message, Author::User),
             UserCommand::Peek(target) => self.peek(&target),
-            UserCommand::List => Ok(self.list()),
+            UserCommand::List(filter) => self.list(&filter),
             UserCommand::Close(target) => {
                 let id = self.resolve(&target)?;
                 self.close(&id)
@@ -136,7 +136,7 @@ impl<H: Host> Daemon<H> {
             ActorCommand::Resume(target) => self.resume(&target),
             ActorCommand::Send { to, message } => self.send(&to, message, Author::Actor(*by)),
             ActorCommand::Peek(target) => self.peek(&target),
-            ActorCommand::List => Ok(self.list()),
+            ActorCommand::List(filter) => self.list(&filter),
             ActorCommand::Close(target) => {
                 let id = self.resolve(&target)?;
                 if !self.ancestors(&id).contains(by) {
@@ -149,9 +149,13 @@ impl<H: Host> Daemon<H> {
 }
 
 impl<H: Host> Daemon<H> {
-    fn list(&mut self) -> Response {
+    /// The actors every filter admits, `under` resolved to its subtree.
+    fn list(&mut self, filter: &Filter) -> Result<Response, Refusal> {
+        if *filter != Filter::default() {
+            todo!("filter by {filter:?}")
+        }
         let running = self.host.processes();
-        Response::Actors(
+        Ok(Response::Actors(
             self.state
                 .actors
                 .values()
@@ -162,7 +166,7 @@ impl<H: Host> Daemon<H> {
                         .len(),
                 })
                 .collect(),
-        )
+        ))
     }
 
     fn spawn(
@@ -776,7 +780,9 @@ pub(crate) mod tests {
         Actor, ActorId, Caps, ChangeId, Exit, Name, Pane, Place, SessionFile, Status, Supervision,
         Workspace,
     };
-    use crate::command::{ActorCommand, Context, Folder, Spawn, Target, UserCommand};
+    use crate::command::{
+        ActorCommand, Context, Filter, Folder, Glob, Spawn, StatusFilter, Target, UserCommand,
+    };
     use crate::host::process::{Pid, Snapshot};
     use crate::host::{Host, HostError, Launch};
     use crate::message::{Body, MessageId, Notice, Outcome, Outgoing, WhenBusy};
@@ -1126,13 +1132,27 @@ pub(crate) mod tests {
     /// Each actor `list` shows, with its count of processes.
     fn counted(daemon: &mut Daemon<FakeHost>) -> Vec<(Actor, usize)> {
         match daemon
-            .from_user(UserCommand::List)
+            .from_user(UserCommand::List(Filter::default()))
             .expect("list always succeeds")
         {
             Response::Actors(listed) => listed
                 .into_iter()
                 .map(|listed| (listed.actor, listed.processes))
                 .collect(),
+            other => panic!("list answered {other:?}"),
+        }
+    }
+
+    /// The names of the actors `list` shows through `filter`.
+    fn names_through(
+        daemon: &mut Daemon<FakeHost>,
+        filter: Filter,
+    ) -> Result<BTreeSet<String>, Refusal> {
+        match daemon.from_user(UserCommand::List(filter))? {
+            Response::Actors(listed) => Ok(listed
+                .iter()
+                .map(|listed| listed.actor.name().to_string())
+                .collect()),
             other => panic!("list answered {other:?}"),
         }
     }
@@ -2009,6 +2029,128 @@ pub(crate) mod tests {
             (actor.status(), workspace.removed.as_ref()),
             (&Status::Closed, Some(&sat_on()))
         );
+    }
+
+    #[test]
+    fn list_shows_only_the_actors_every_filter_admits() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let auth = connected(
+            &mut daemon,
+            &orc,
+            "shop-auth",
+            new_workspace(),
+            with_subagents(),
+        );
+        let crates = Folder::Borrow(PathBuf::from("/code/repo/crates"));
+        connected(&mut daemon, &auth, "shop-db", crates, Caps::default());
+        let scout = goblin(&mut daemon, &orc, "scout");
+        daemon.started(&scout);
+        let gone = goblin(&mut daemon, &orc, "gone");
+        daemon.exited(&gone, exit());
+        let shut = goblin(&mut daemon, &orc, "shut");
+        daemon
+            .from_user(UserCommand::Close(Target::Id(shut)))
+            .expect("the user closes anything");
+        let lookalike = Folder::Borrow(PathBuf::from("/code/repository"));
+        connected(&mut daemon, &orc, "lookalike", lookalike, Caps::default());
+
+        let cwd = |dir: &str| Filter {
+            cwd: Some(PathBuf::from(dir)),
+            ..Filter::default()
+        };
+        let glob = |glob: &str| Filter {
+            name: Some(Glob::from(glob.to_owned())),
+            ..Filter::default()
+        };
+        let status = |status| Filter {
+            status: Some(status),
+            ..Filter::default()
+        };
+        let under = |target: &str| Filter {
+            under: Some(target.parse().expect("a target")),
+            ..Filter::default()
+        };
+        let every = [
+            "orc-1",
+            "shop-auth",
+            "shop-db",
+            "scout",
+            "gone",
+            "shut",
+            "lookalike",
+        ];
+        let cases = [
+            ("none", Filter::default(), Ok(&every[..])),
+            (
+                "cwd: source or under",
+                cwd("/code/repo"),
+                Ok(&["shop-auth", "shop-db"][..]),
+            ),
+            (
+                "cwd: a workspace",
+                cwd("/code/repo-shop-auth"),
+                Ok(&["shop-auth"][..]),
+            ),
+            (
+                "cwd: borrowed",
+                cwd("/repo"),
+                Ok(&["orc-1", "scout", "gone", "shut"][..]),
+            ),
+            (
+                "name: star",
+                glob("shop-*"),
+                Ok(&["shop-auth", "shop-db"][..]),
+            ),
+            ("name: question mark", glob("?co*t"), Ok(&["scout"][..])),
+            (
+                "status: live",
+                status(StatusFilter::Live),
+                Ok(&["orc-1", "shop-auth", "shop-db", "scout", "lookalike"][..]),
+            ),
+            (
+                "status: running",
+                status(StatusFilter::Running),
+                Ok(&["scout"][..]),
+            ),
+            (
+                "status: idle",
+                status(StatusFilter::Idle),
+                Ok(&["orc-1", "shop-auth", "shop-db", "lookalike"][..]),
+            ),
+            (
+                "status: dead",
+                status(StatusFilter::Dead),
+                Ok(&["gone", "shut"][..]),
+            ),
+            (
+                "under a goblin",
+                under("shop-auth"),
+                Ok(&["shop-auth", "shop-db"][..]),
+            ),
+            ("under a root", under("orc-1"), Ok(&every[..])),
+            (
+                "all of them",
+                Filter {
+                    cwd: Some(PathBuf::from("/code/repo")),
+                    name: Some(Glob::from("shop-*".to_owned())),
+                    status: Some(StatusFilter::Idle),
+                    under: Some(Target::Name(name("shop-db"))),
+                },
+                Ok(&["shop-db"][..]),
+            ),
+            (
+                "under nobody",
+                under("nobody"),
+                Err(Refusal::NoSuchActor(Target::Name(name("nobody")))),
+            ),
+        ];
+
+        for (case, filter, expected) in cases {
+            let expected =
+                expected.map(|names| names.iter().map(|name| (*name).to_owned()).collect());
+            assert_eq!((case, names_through(&mut daemon, filter)), (case, expected));
+        }
     }
 
     #[test]

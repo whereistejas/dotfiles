@@ -1,4 +1,4 @@
-import type { Actor, ActorCommand, Caps, Outgoing, Response } from "./wire.ts";
+import type { Actor, ActorCommand, Caps, ListFilter, Outgoing, Response } from "./wire.ts";
 
 export const TOOL_NAME = "dnd";
 
@@ -17,6 +17,9 @@ export interface DndParams {
 	force_push?: boolean;
 	subagents?: boolean;
 	tools?: string[];
+	cwd?: string;
+	status?: ListFilter["status"];
+	under?: string;
 }
 
 /** What a tool call needs from the session it runs in. */
@@ -51,7 +54,7 @@ export function toCommand(params: DndParams, here: Here): ActorCommand {
 			return { send: { to, message: outgoing(need("message")) } };
 		}
 		case "list":
-			return "list";
+			throw new Error("todo");
 		case "free":
 			return { free: need("target") };
 		case "resume":
