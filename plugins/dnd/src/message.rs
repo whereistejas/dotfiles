@@ -232,20 +232,6 @@ pub enum Body {
     Notice(Notice),
 }
 
-impl Body {
-    /// Whether pi starts a turn when it takes the message.
-    pub fn starts_turn(&self) -> bool {
-        match self {
-            Self::Input { .. }
-            | Self::Request { .. }
-            | Self::Reply { .. }
-            | Self::Report(_)
-            | Self::Down { .. } => true,
-            Self::Notice(_) => false,
-        }
-    }
-}
-
 /// How a run settled.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

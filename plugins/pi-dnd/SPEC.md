@@ -38,8 +38,17 @@ tagging). The daemon pushes:
 | `deliver`     | A message for this pi; see below.                                          |
 | `response`    | The answer to the oldest command not yet answered.                         |
 
-pi sends `accepted`, `consumed` and `settled` about deliveries and runs, and `command`
-from the `dnd` tool.
+pi sends `started` and `settled` about runs, `accepted` and `consumed` about deliveries,
+and `command` from the `dnd` tool.
+
+## Runs
+
+pi says `started` on every `agent_start` and `settled` on every `agent_settled`, whatever
+started the run: a delivery, a prompt the user typed, or pi itself. `agent_end` doesn't end
+a run, since pi may go on with a retry or a queued message. The daemon shows the actor
+running from `started` until `settled`, and takes nothing else as a sign of either. A
+restarted daemon has forgotten that pi runs, so the extension says `started` again on
+every connect while pi isn't idle.
 
 ## Deliveries
 

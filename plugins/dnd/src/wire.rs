@@ -11,6 +11,7 @@
 //!   ── Opening::Pi(Hello) ──────▶
 //!   ◀──────────── Deliver(env) ──
 //!   ── Accepted(id) ────────────▶   pi took it into the conversation
+//!   ── Started ─────────────────▶   pi runs, on it or anything else
 //!   ── Consumed(id) ────────────▶   the model saw it
 //!   ── Settled(outcome) ────────▶   daemon sends the report and owed replies
 //!   ◀──── Supervision(Free) ─────   after `free`: lift the policy

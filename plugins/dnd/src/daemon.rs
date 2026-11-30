@@ -8,9 +8,10 @@
 //! ```text
 //!   Command ──from_*───▶ ┌────────────────────┐ ──▶ Host: workspaces, panes, pi
 //!   Hello ───connected─▶ │ Daemon             │ ──▶ Host::push: Deliver, Supervision
-//!   PiLine ──accepted, ─▶ │  actors: the tree  │
-//!            consumed,   │  messages: Tracked │
-//!            settled     └────────────────────┘
+//!   PiLine ──started, ─▶ │  actors: the tree  │
+//!            accepted,   │  messages: Tracked │
+//!            consumed,   └────────────────────┘
+//!            settled
 //!   exit ────exited────▶
 //! ```
 //!
@@ -380,12 +381,7 @@ impl<H: Host> Daemon<H> {
     }
 
     pub fn accepted(&mut self, actor: &ActorId, message: &MessageId) {
-        let starts_turn = self
-            .mark(actor, message, Delivery::Delivered)
-            .is_some_and(|tracked| tracked.envelope.body().starts_turn());
-        if starts_turn && let Some(actor) = self.state.actors.get_mut(actor) {
-            actor.run();
-        }
+        self.mark(actor, message, Delivery::Delivered);
     }
 
     pub fn consumed(&mut self, actor: &ActorId, message: &MessageId) {
@@ -394,7 +390,9 @@ impl<H: Host> Daemon<H> {
 
     /// Its pi started a run, whatever started it. It runs until it settles.
     pub fn started(&mut self, actor: &ActorId) {
-        todo!("{actor}")
+        if let Some(actor) = self.state.actors.get_mut(actor) {
+            actor.run();
+        }
     }
 
     /// A run ended: report to the parent and answer the requests the run consumed.

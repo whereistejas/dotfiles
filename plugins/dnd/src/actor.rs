@@ -272,11 +272,12 @@ impl Actor {
         self.status = Status::Idle;
     }
 
-    /// Its pi took a message and is running.
+    /// Its pi started a run.
     pub fn run(&mut self) {
         self.status = Status::Running;
     }
 
+    /// Its pi's run settled.
     pub fn settle(&mut self) {
         self.status = Status::Idle;
     }
@@ -470,6 +471,8 @@ pub enum Tools {
 pub enum Status {
     /// Its terminal and pi are starting, and pi hasn't connected yet.
     Starting,
+    /// Its pi is in a run, from when it says it started one until it settles, whatever started
+    /// it: a message the daemon delivered, a prompt the user typed, or pi itself.
     Running,
     Idle,
     Dead(Exit),

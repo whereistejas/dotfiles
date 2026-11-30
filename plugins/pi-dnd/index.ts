@@ -63,7 +63,11 @@ export default function (pi: ExtensionAPI) {
 			socket: SOCKET,
 			hello: () => ({ actor, name: actorName(pi.getSessionName(), ctx.cwd, actor), session, cwd: ctx.cwd, pane, pid: process.pid }),
 			onLine: (line) => receive(line),
-			onConnect: () => showGoblins(),
+			onConnect: () => {
+				// A restarted daemon has forgotten that pi runs.
+				if (!ctx.isIdle()) lines.send("started");
+				showGoblins();
+			},
 		});
 		connection = lines;
 		inbox = new Inbox(pi, (line) => lines.send(line));
@@ -118,6 +122,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("message_start", (event) => {
 		if (event.message.role === "user") inbox?.seen(textOf(event.message.content));
 	});
+
+	// A run lasts until `agent_settled`, not `agent_end`: pi may go on with a retry or a queued message.
+	pi.on("agent_start", () => connection?.send("started"));
 
 	pi.on("agent_settled", (event, ctx) => {
 		const branch = branchOf(ctx);
