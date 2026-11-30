@@ -22,7 +22,6 @@ Configuration files for macOS, managed with [Jujutsu](https://martinvonz.github.
 - [jjui](https://github.com/idursun/jjui) — TUI for jj
 - Git — secondary VCS, SSH commit signing via `gpg.format = ssh`
 - [Difftastic](https://difftastic.wilfred.me/) — structural diff tool
-- Git LFS
 
 ### Editor
 

@@ -10,7 +10,6 @@
 # Misc config
 **/config/github-copilot
 **/config/karabiner/automatic_backups
-**/config/hunk/state.json
 **/config/cni
 **/config/dev-container
 

@@ -45,7 +45,7 @@ pager = ["less", "-FRX"]
 # difftastic emits only the 16 ANSI colors, so it follows the terminal's palette.
 diff-formatter = ["difft", "--color=always", "$left", "$right"]
 diff-editor = "nvimdiff"
-merge-editor = "mergiraf"
+merge-editor = "nvimdiff"
 diff-instructions = false
 show-cryptographic-signatures = true
 default-command = "status"
