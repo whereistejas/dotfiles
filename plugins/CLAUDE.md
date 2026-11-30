@@ -16,7 +16,7 @@ spec.
 A repo without a test suite gets one in the first change that needs it:
 
 - **Lua**: `tests/run.lua`, run with `nvim --clean -l tests/run.lua [filter]`.
-  Tests spawn real headless nvims. `servery.nvim/tests` is the model to copy.
+  Tests spawn real headless nvims. `jumanji.nvim/tests` is the model to copy.
 - **TypeScript**: `*.test.ts` files run with `node --test`. Node 22 runs TypeScript
   directly and `node:test` is built in, so this adds no dependency. Node only
   strips types, so two things stop a module loading there:

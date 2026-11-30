@@ -9,7 +9,7 @@ are in `../CLAUDE.md`.
 
 `nvim --clean -l tests/run.lua [filter]`. Each test builds jj repos in a temporary
 dir and drives a real nvim over RPC (`tests/helpers.lua`). That nvim has had a UI
-attach and detach, as in a background servery session, so a message that needs a
+attach and detach, as in a background nvim, so a message that needs a
 hit-enter prompt blocks it and fails the test instead of passing unnoticed.
 
 ## Conventions

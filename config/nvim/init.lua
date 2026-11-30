@@ -37,7 +37,7 @@ if vim.env.SSH_TTY then
 	}
 end
 -- Neovide: Option sends <M-…> (Ghostty's macos-option-as-alt). Set unconditionally:
--- a server servery attaches Neovide to later never saw g:neovide at startup.
+-- an nvim that Neovide attaches to later never saw g:neovide at startup.
 vim.g.neovide_input_macos_option_key_is_meta = "both"
 vim.opt.signcolumn = "yes"
 vim.opt.cursorline = true
@@ -153,15 +153,11 @@ vim.pack.add({
 
 -- jumanji (jj UI) — local checkout, loaded straight from the working copy.
 vim.opt.rtp:prepend(vim.fn.expand("~/build/dotfiles/plugins/jumanji.nvim"))
--- pi.nvim (pi terminal helpers) — local checkout, likewise.
-vim.opt.rtp:prepend(vim.fn.expand("~/build/dotfiles/plugins/pi.nvim"))
--- servery.nvim (per-directory nvim sessions) — local checkout, likewise.
-vim.opt.rtp:prepend(vim.fn.expand("~/build/dotfiles/plugins/servery.nvim"))
 
 -- Statusline — nvim's default, plus the jj workspace (unless default) and change
--- id of the window's repo: the one a pi terminal runs in, else the file's or cwd's.
+-- id of the window's repo: the file's, else the cwd's.
 function _G.jj_statusline()
-	local root = require("pi").root() or vim.fs.root(0, ".jj") or vim.fs.root(vim.fn.getcwd(), ".jj")
+	local root = vim.fs.root(0, ".jj") or vim.fs.root(vim.fn.getcwd(), ".jj")
 	return root and require("jumanji.status").get(root) or ""
 end
 -- A terminal window shows its label (see term_label) in place of the file name.
@@ -554,64 +550,33 @@ require("edgy").setup({
 	},
 })
 
--- servery (jump between per-directory nvim sessions)
-require("servery").setup({
-	dirs = function()
-		local out = {}
-		for _, root in ipairs({ "~/build", "~/build/git" }) do
-			root = vim.fs.normalize(root)
-			for name, type in vim.fs.dir(root) do
-				if type == "directory" then table.insert(out, vim.fs.joinpath(root, name)) end
-			end
-		end
-		return out
-	end,
-	ui = { provider = "snacks" },
-})
+local term_exited = { icon = "×", hl = "TermExited" }
 
--- One-time migration of running sessions to named saves (see lua/servery_migrate.lua).
-vim.api.nvim_create_user_command("SvMigrate", function() require("servery_migrate").run() end, {})
-
-local pi_status = {
-	running = { icon = "●", hl = "ServeryPiRunning", link = "DiagnosticWarn" },
-	idle = { icon = "○", hl = "ServeryPiIdle", link = "DiagnosticOk" },
-	unknown = { icon = "?", hl = "ServeryPiUnknown", link = "Comment" },
-	exited = { icon = "×", hl = "ServeryPiExited", link = "DiagnosticError" },
-}
-
-local function set_pi_status_hl()
-	for _, status in pairs(pi_status) do
-		vim.api.nvim_set_hl(0, status.hl, { link = status.link, default = true })
-	end
+local function set_term_hl()
+	vim.api.nvim_set_hl(0, term_exited.hl, { link = "DiagnosticError", default = true })
 end
-set_pi_status_hl()
+set_term_hl()
 vim.api.nvim_create_autocmd("ColorScheme", {
-	group = vim.api.nvim_create_augroup("pi-status-hl", { clear = true }),
-	callback = set_pi_status_hl,
+	group = vim.api.nvim_create_augroup("term-hl", { clear = true }),
+	callback = set_term_hl,
 })
 
 -- Terminal labels. A terminal's name stays term://<cwd>//<pid>:<command>, since
--- :mksession restores it by running that command (pi's is `pi --session <file>`),
--- so the buffers picker and the statusline show this instead: what it's doing,
--- its status (pi's, or exited), and the directory it runs in.
+-- :mksession restores it by running that command, so the buffers picker and the
+-- statusline show this instead: what it's doing, whether it exited, and the
+-- directory it runs in.
 local function term_label(buf)
 	local cwd, cmd = vim.api.nvim_buf_get_name(buf):match("^term://(.-)//%d+:(.*)$")
 	local title = vim.b[buf].term_title
 	title = type(title) == "string" and title ~= "" and not vim.startswith(title, "term://") and title or nil
-	local session = vim.b[buf].pi_session
 	local channel = vim.bo[buf].channel
 	local alive = channel > 0 and vim.fn.jobwait({ channel }, 0)[1] == -1
 
-	local label = { dir = cwd and vim.fs.basename(cwd) }
-	if type(session) == "table" or require("pi").cwd(buf) then
-		session = type(session) == "table" and session or {}
-		label.text = require("servery.pi").label({ title = title, name = session.name, file = session.file, branch = vim.b[buf].pi_branch }, cwd)
-		label.status = pi_status[alive and session.status or "exited"] or pi_status.unknown
-	else
-		label.text = title or cmd or "terminal"
-		label.status = not alive and pi_status.exited or nil
-	end
-	return label
+	return {
+		dir = cwd and vim.fs.basename(cwd),
+		text = title or cmd or "terminal",
+		status = not alive and term_exited or nil,
+	}
 end
 
 function _G.stl_name()
@@ -645,224 +610,6 @@ local function buffer_format(item, picker)
 	}
 	if item.term.dir then ret[#ret + 1] = { "  " .. item.term.dir, "SnacksPickerDir" } end
 	return ret
-end
-
--- Appends pi terminals to items as a tree under parent. A goblin nests under
--- the pi of its Orc (b:pi_orc), else a branch under the pi whose session
--- spawned it (its file lives in <parent session>/forks/), when that pi is in
--- the list too. Adopted and resumed goblins keep files under their old Orc's.
-local function add_pi_tree(items, pis, parent, make)
-	local by_file, ups, children, roots = {}, {}, {}, {}
-	for _, p in ipairs(pis) do
-		if p.file then by_file[p.file] = p end
-	end
-	for _, p in ipairs(pis) do
-		local dir = p.file and p.file:match("^(.+)/forks/[^/]+%.jsonl$")
-		ups[p] = (p.orc and by_file[p.orc]) or (dir and by_file[dir .. ".jsonl"])
-	end
-	-- Orcs adopting each other's goblins can form a cycle, which has no root
-	local function cyclic(p)
-		local up = ups[p]
-		for _ = 1, #pis do
-			if up == nil then return false end
-			if up == p then return true end
-			up = ups[up]
-		end
-		return true
-	end
-	for _, p in ipairs(pis) do
-		local up = not cyclic(p) and ups[p]
-		if up then
-			children[up] = children[up] or {}
-			table.insert(children[up], p)
-		else
-			roots[#roots + 1] = p
-		end
-	end
-
-	local function add(list, up)
-		for i, p in ipairs(list) do
-			local item = make(p)
-			item.parent, item.last = up, i == #list
-			items[#items + 1] = item
-			add(children[p] or {}, item)
-		end
-	end
-	add(roots, parent)
-end
-
--- Session switcher: running sessions (with their pi terminals as a tree of
--- who spawned whom) first, then every folder under ~/build streamed in from fd
--- (gitignore-aware).
--- Snacks fuzzy-ranks the folders as you type (score, then shortest path) and
--- only renders the visible rows; sessions keep their order, and a pi row that
--- matches keeps its session row visible.
-local function servery_pick()
-	local servery = require("servery")
-	local pi = require("servery.pi")
-	local icons = servery.get_cfg().ui.icons
-	local root = vim.fs.normalize("~/build")
-	local seen = {}
-
-	Snacks.picker.pick({
-		source = "servery",
-		title = "Switch Nvim Session",
-		layout = { preview = false },
-		tree = true,
-		matcher = { keep_parents = true },
-		sort = function(a, b)
-			if (a.sv ~= nil) ~= (b.sv ~= nil) then return a.sv ~= nil end
-			if a.sv then return a.idx < b.idx end
-			if a.score ~= b.score then return a.score > b.score end
-			if #a.text ~= #b.text then return #a.text < #b.text end
-			return a.idx < b.idx
-		end,
-		finder = {
-			function()
-				seen = {}
-				local items, sockets = {}, {}
-				for _, sv in ipairs(servery.list_sessions("active")) do
-					if not sockets[sv.server.socket] then
-						sockets[sv.server.socket] = true
-						seen[sv.cwd] = true
-						local dir, title = vim.fn.fnamemodify(sv.cwd, ":~"), sv:title()
-						local item = { text = title and (dir .. " " .. title) or dir, dir = dir, title = title, path = sv.cwd, sv = sv }
-						items[#items + 1] = item
-
-						add_pi_tree(items, sv.server.pi, item, function(p)
-							local label = pi.label(p, sv.cwd)
-							return { text = label, label = label, pi = p, sv = sv }
-						end)
-					end
-				end
-				return items
-			end,
-			function(_, ctx)
-				return require("snacks.picker.source.proc").proc(ctx:opts({
-					cmd = vim.fn.exepath("fd") ~= "" and "fd" or vim.fs.normalize("~/.pi/agent/bin/fd"),
-					args = { "--type", "d", "--absolute-path", "--color", "never", ".", root },
-					transform = function(item)
-						local dir = item.text:gsub("/$", "")
-						if seen[dir] then return false end
-						item.path = dir
-						item.text = vim.fn.fnamemodify(dir, ":~")
-					end,
-				}), ctx)
-			end,
-		},
-		format = function(item, picker)
-			local sv = item.sv
-			if item.pi then
-				local status = pi_status[item.pi.status] or pi_status.unknown
-				local ret = Snacks.picker.format.tree(item, picker)
-				ret[#ret + 1] = { status.icon, status.hl }
-				ret[#ret + 1] = { "  " }
-				ret[#ret + 1] = { item.label }
-				if item.pi.win == nil then ret[#ret + 1] = { "  hidden", "SnacksPickerDimmed" } end
-				return ret
-			end
-			if not sv then return { { icons.inactive, "ServeryIconInactive" }, { "  " }, { item.text } } end
-			local status = sv:status()
-			return {
-				{ sv:icon(), "ServeryIcon" .. status },
-				{ "  " },
-				{ item.dir, "ServeryLine" .. status },
-				{ item.title and ("  " .. item.title) or "", "ServeryTitle" },
-				{ "  " },
-				{ sv:time_since_start() or "", "ServeryTime" },
-			}
-		end,
-		confirm = function(picker, item)
-			if not item then return end
-			picker:close()
-			if item.pi then
-				pi.jump(item.sv, item.pi)
-			elseif item.sv then
-				item.sv:switch()
-			else
-				vim.cmd.Sn(vim.fn.fnameescape(item.path))
-			end
-		end,
-		actions = {
-			stop_session = function(picker, item)
-				if not (item and item.sv and not item.pi) then return end
-				if item.sv:status() == "Current" then picker:close() end
-				item.sv:stop()
-				if not picker.closed then picker:refresh() end
-			end,
-			prune_exited_pi = function(picker)
-				local deleted = 0
-				for _, sv in ipairs(servery.list_sessions("active")) do
-					deleted = deleted + pi.prune(sv)
-				end
-				vim.notify(("Removed %d exited pi terminal%s"):format(deleted, deleted == 1 and "" or "s"))
-				picker:refresh()
-			end,
-		},
-		win = { input = { keys = {
-			["<c-x>"] = { "stop_session", mode = { "n", "i" } },
-			["<a-x>"] = { "prune_exited_pi", mode = { "n", "i" } },
-		} } },
-	})
-end
-
--- Closed-session picker: named saves (newest first) whose nvim isn't running,
--- with the pi terminals they will resume as a tree of who spawned whom.
-local function servery_closed_pick()
-	local saved = require("servery.saved")
-	local pi = require("servery.pi")
-
-	Snacks.picker.pick({
-		source = "servery_closed",
-		title = "Closed Nvim Sessions",
-		layout = { preview = false },
-		tree = true,
-		matcher = { keep_parents = true },
-		sort = { fields = { "idx" } },
-		finder = function()
-			local items = {}
-			for _, s in ipairs(saved.list({ closed = true })) do
-				local dir = vim.fn.fnamemodify(s.cwd, ":~")
-				local item = { text = s.name .. " " .. dir, name = s.name, dir = dir, saved = s }
-				items[#items + 1] = item
-
-				add_pi_tree(items, s.pi, item, function(p)
-					local label = pi.label(p, s.cwd)
-					return { text = label, label = label, saved = s }
-				end)
-			end
-			return items
-		end,
-		format = function(item, picker)
-			if item.parent then
-				local ret = Snacks.picker.format.tree(item, picker)
-				ret[#ret + 1] = { item.label }
-				return ret
-			end
-			return {
-				{ item.name },
-				{ "  " },
-				{ item.dir, "ServeryLineInactive" },
-				{ "  " },
-				{ Snacks.picker.util.reltime(item.saved.saved_at), "ServeryTime" },
-			}
-		end,
-		confirm = function(picker, item)
-			if not item then return end
-			picker:close()
-			saved.restore(item.saved.name)
-		end,
-		actions = {
-			delete_saved = function(picker, item)
-				if not item then return end
-				local name = item.saved.name
-				if vim.fn.confirm(("Delete saved session '%s'?"):format(name), "&Yes\n&No", 2) ~= 1 then return end
-				saved.delete(name)
-				picker:refresh()
-			end,
-		},
-		win = { input = { keys = { ["<c-x>"] = { "delete_saved", mode = { "n", "i" } } } } },
-	})
 end
 
 -- goyo (centered layout)
@@ -1308,18 +1055,11 @@ vim.api.nvim_create_autocmd("FileType", {
 	end,
 })
 
--- Lowercase names for :J (jumanji) and :Pi (pi.nvim): user commands must start
--- uppercase, so expand `jj` / `pi` when they are the whole `:` command line so far.
-for lhs, rhs in pairs({ jj = "J", pi = "Pi" }) do
-	vim.keymap.set("ca", lhs, function()
-		return (vim.fn.getcmdtype() == ":" and vim.fn.getcmdline() == lhs) and rhs or lhs
-	end, { expr = true, desc = ":" .. lhs .. " runs :" .. rhs })
-end
-
--- servery
-vim.keymap.set("n", "<space>s", servery_pick, { desc = "Switch nvim sessions" })
-vim.keymap.set("n", "<space>S", servery_closed_pick, { desc = "Closed nvim sessions" })
-vim.keymap.set("n", "ZV", "<cmd>1So<cr>", { desc = "Go to previous session" })
+-- Lowercase name for :J (jumanji): user commands must start uppercase, so expand
+-- `jj` when it is the whole `:` command line so far.
+vim.keymap.set("ca", "jj", function()
+	return (vim.fn.getcmdtype() == ":" and vim.fn.getcmdline() == "jj") and "J" or "jj"
+end, { expr = true, desc = ":jj runs :J" })
 
 -- snacks picker
 vim.keymap.set("n", "<space>p", function() Snacks.picker.pickers() end, { desc = "Pickers" })
@@ -1332,7 +1072,7 @@ vim.keymap.set("n", "<space>F", function() Snacks.picker.files({ hidden = true, 
 	{ desc = "Find files (hidden + ignored)" })
 vim.keymap.set("n", "?", function() Snacks.picker.grep() end, { desc = "Live grep" })
 vim.keymap.set({ "n", "x" }, "<space>w", function() Snacks.picker.grep_word() end, { desc = "Grep word / selection" })
-vim.keymap.set("n", "<space><space>", function() Snacks.picker.resume({ exclude = { "servery" } }) end, { desc = "Resume last picker" })
+vim.keymap.set("n", "<space><space>", function() Snacks.picker.resume() end, { desc = "Resume last picker" })
 vim.keymap.set("n", "<space>r", function() Snacks.picker.lsp_references() end, { desc = "LSP references" })
 vim.keymap.set("n", "<space>i", function() Snacks.picker.lsp_implementations() end, { desc = "LSP implementations" })
 vim.keymap.set("n", "<space>d", function() Snacks.picker.lsp_definitions() end, { desc = "LSP definitions" })
