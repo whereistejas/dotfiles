@@ -7,16 +7,24 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type } from "typebox";
 
 import { Connection, type Pushed } from "./connection.ts";
+import { forestLines, goblinStatus } from "./forest.ts";
 import { forkSession } from "./fork.ts";
 import { actorName, paneOf } from "./hello.ts";
 import { Inbox, MESSAGE_TAG, NOTICE_TAG, REPORT_TAG } from "./inbox.ts";
 import { type Entry, lastAnswer, outcome, textOf } from "./outcome.ts";
 import { blockReason, type Runner, TEMP_ROOTS } from "./policy.ts";
+import { summaryOf } from "./summary.ts";
 import { ACTIONS, describe, TOOL_NAME, toCommand } from "./tool.ts";
-import type { Supervision } from "./wire.ts";
+import type { ActorId, Listed, Supervision } from "./wire.ts";
 
 const SOCKET = process.env.DND_SOCKET ?? path.join(os.homedir(), ".local", "state", "dnd", "dnd.sock");
 const DRY_RUN_MS = 30_000;
+const OFF_DND = "dnd needs a saved session running in a Rex block or a Neovim terminal";
+/** The footer status's key, and how often it catches up with goblins changed elsewhere. */
+const STATUS = "dnd";
+const STATUS_MS = 10_000;
+/** The tool's actions after which this actor's goblins may have changed. */
+const REGROUPS = new Set(["spawn", "close", "free", "adopt"]);
 
 /** Makes this pi an actor of the dnd daemon: it says hello, takes the messages the daemon delivers, reports how each
  * run settled, works under the caps its parent granted, and commands other actors through the `dnd` tool. */
@@ -27,6 +35,9 @@ export default function (pi: ExtensionAPI) {
 	let supervision: Supervision = "free";
 	/** The newest answer when the current run started, which a settle mustn't report. */
 	let before: string | undefined;
+	let me: ActorId | undefined;
+	let ui: ExtensionContext["ui"] | undefined;
+	let statusTimer: NodeJS.Timeout | undefined;
 
 	pi.on("session_start", (_event, ctx) => {
 		const actor = ctx.sessionManager.getSessionId();
@@ -41,22 +52,46 @@ export default function (pi: ExtensionAPI) {
 			socket: SOCKET,
 			hello: () => ({ actor, name: actorName(pi.getSessionName(), ctx.cwd, actor), session, cwd: ctx.cwd, pane, pid: process.pid }),
 			onLine: (line) => receive(line),
+			onConnect: () => showGoblins(),
 		});
 		connection = lines;
 		inbox = new Inbox(pi, (line) => lines.send(line));
+		me = actor;
+		ui = ctx.ui;
+		statusTimer = setInterval(() => showGoblins(), STATUS_MS);
+		statusTimer.unref();
 		lines.start();
 	});
 
 	pi.on("session_shutdown", () => {
 		connection?.stop();
-		connection = inbox = undefined;
+		clearInterval(statusTimer);
+		connection = inbox = me = ui = statusTimer = undefined;
 		supervision = "free";
 	});
 
 	function receive(line: Pushed) {
-		if ("deliver" in line) inbox?.deliver(line.deliver);
-		else if ("supervision" in line) supervision = line.supervision;
+		if ("deliver" in line) {
+			inbox?.deliver(line.deliver);
+			const { body } = line.deliver;
+			if ("report" in body || "down" in body) showGoblins();
+		} else if ("supervision" in line) supervision = line.supervision;
 		else if (line.renamed !== pi.getSessionName()) pi.setSessionName(line.renamed);
+	}
+
+	async function listed(): Promise<Listed[]> {
+		if (!connection) throw new Error(OFF_DND);
+		const response = await connection.command("list");
+		if (typeof response === "object" && "actors" in response) return response.actors;
+		throw new Error(`dnd answered list with ${JSON.stringify(response)}`);
+	}
+
+	/** Shows this actor's live goblins in the footer, and nothing while it has none or the daemon is away. */
+	function showGoblins() {
+		void listed().then(
+			(actors) => ui?.setStatus(STATUS, me && goblinStatus(actors, me)),
+			() => ui?.setStatus(STATUS, undefined),
+		);
 	}
 
 	pi.on("session_before_compact", () => inbox?.hold());
@@ -94,7 +129,7 @@ export default function (pi: ExtensionAPI) {
 - adopt: makes a running actor (target) a goblin of this session, under the caps given.
 - free: cuts a goblin (target) loose: it answers to nobody and runs under no policy.
 - send: delivers message to target. To your own goblin it's an instruction; to anyone else it's a request, answered when its run ends. when_busy: steer (default) lands after its current tool call, queue waits for its run to end.
-- resume: reopens a dead actor's session in a new pane. peek: its progress so far. list: every actor. close: stops a goblin and removes its workspace (its commits stay).
+- resume: reopens a dead actor's session in a new pane. peek: its progress so far. list: every actor. close: stops a goblin, ends the processes it started and removes its workspace (its commits stay).
 Reports and replies arrive as messages on their own: after spawn or send, return control or keep working; never sleep or poll for them.`,
 		promptSnippet: "Command other pi sessions through the dnd daemon: spawn, adopt, free, resume, send, peek, list, close",
 		promptGuidelines: [
@@ -120,13 +155,30 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 			tools: Type.Optional(Type.Array(Type.String(), { description: "spawn, adopt: the only tools it may call" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			if (!connection) throw new Error("dnd needs a saved session running in a Rex block or a Neovim terminal");
+			if (!connection) throw new Error(OFF_DND);
 			const command = toCommand(
 				{ ...params, model: params.model ?? modelOf(ctx) },
 				{ cwd: ctx.cwd, fork: () => fork(ctx), messageId: randomUUID },
 			);
-			const text = describe(await connection.command(command));
+			const response = await connection.command(command);
+			if (REGROUPS.has(params.action)) showGoblins();
+			const text = describe(response);
 			return { content: [{ type: "text", text }], details: undefined };
+		},
+	});
+
+	pi.registerCommand("dnd", {
+		description: "What each dnd actor is doing, your own tree first",
+		handler: async (_args, ctx) => {
+			let actors: Listed[];
+			try {
+				actors = await listed();
+			} catch (error) {
+				ctx.ui.notify(`dnd: ${(error as Error).message}`, "warning");
+				return;
+			}
+			const rows = actors.map((actor) => ({ actor, doing: doingOf(actor.session) }));
+			ctx.ui.notify(rows.length > 0 ? forestLines(rows, ctx.sessionManager.getSessionId()).join("\n") : "No actors.", "info");
 		},
 	});
 }
@@ -136,6 +188,15 @@ function fork(ctx: ExtensionContext): string {
 	const leafId = ctx.sessionManager.getLeafId();
 	if (!parentFile || !leafId) throw new Error("forking needs a saved session");
 	return forkSession({ parentFile, leafId, cwd: ctx.cwd });
+}
+
+/** What the session in `file` is doing, or nothing when the file can't be read. */
+function doingOf(file: string): string | undefined {
+	try {
+		return summaryOf(file);
+	} catch {
+		return undefined;
+	}
 }
 
 function branchOf(ctx: ExtensionContext): Entry[] {

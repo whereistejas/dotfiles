@@ -117,3 +117,18 @@ The caps default to none (`tools: all`); `model` defaults to this session's mode
 thinking level. A fork is written by the extension, as pi-branch did: the active path up to
 now, without the `dnd` calls, notices, or tool calls left without a result, and without
 signed thinking. Each outgoing message gets a fresh UUID as its id.
+
+## The footer and `/dnd`
+
+On dnd, the footer shows this actor's live goblins (its direct children that aren't dead) as
+`🔴 <count>`, under the status key `dnd`, and nothing while it has none or the daemon is
+away. The extension asks `list` again on every connect, after its own `spawn`, `close`,
+`free` and `adopt`, when a goblin's report or down arrives, and every 10 s for changes made
+elsewhere.
+
+`/dnd` shows the forest `list` returns as a notification, one line per actor indented under
+its parent, with the tree and the branch holding this actor first: ⚫ for a root and 🔴 for
+a goblin, then its name, status and folder's basename, what it's doing, and how many
+background processes it has, if any. What it's doing is the newest `window-title` summary
+in its session file, or else its newest session name, read back from the end of the file
+only as far as needed. pi runs an extension command at once, even mid-run.

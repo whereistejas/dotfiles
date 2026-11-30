@@ -73,6 +73,7 @@ export class Connection {
 			this.wait = this.backoff.first;
 			this.write({ pi: this.options.hello() });
 			for (const line of this.unsent.splice(0)) this.write(line);
+			this.options.onConnect?.();
 		});
 		socket.on("data", (data) => {
 			buffer += data.toString();
