@@ -366,6 +366,10 @@ impl Pane {
     pub fn handle(&self) -> &str {
         &self.handle
     }
+
+    pub fn block(&self) -> &str {
+        todo!()
+    }
 }
 
 impl FromStr for Pane {
@@ -401,6 +405,8 @@ impl From<Pane> for String {
 pub enum PaneError {
     NoAdapter,
     NoHandle,
+    NotRex,
+    NoBlock,
 }
 
 impl Display for PaneError {
@@ -408,6 +414,8 @@ impl Display for PaneError {
         match self {
             Self::NoAdapter => f.write_str("needs an adapter before a colon, as in rex:block:…"),
             Self::NoHandle => f.write_str("needs a handle after its adapter"),
+            Self::NotRex => f.write_str("isn't a Rex block, as in rex:block:…"),
+            Self::NoBlock => f.write_str("needs a block id after rex:"),
         }
     }
 }
@@ -510,9 +518,9 @@ pub(crate) mod tests {
             SessionFile::try_from(PathBuf::from(format!("/sessions/{n}.jsonl")))
                 .expect("test session files are absolute .jsonl paths"),
             Place::Borrowed(PathBuf::from("/repo")),
-            format!("nvim:/run/{n}.pipe")
+            format!("rex:block:{n}")
                 .parse()
-                .expect("test panes name an adapter and a handle"),
+                .expect("test panes are Rex blocks"),
             supervision,
         )
     }
@@ -669,21 +677,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_pane_names_its_adapter_and_its_handle() {
+    fn only_a_rex_block_is_a_pane() {
         let cases = [
-            ("rex:block:01a2", Ok(("rex", "block:01a2"))),
-            ("nvim:/run/orc.pipe", Ok(("nvim", "/run/orc.pipe"))),
-            ("/run/orc.pipe", Err(PaneError::NoAdapter)),
-            (":block:01a2", Err(PaneError::NoAdapter)),
-            ("rex:", Err(PaneError::NoHandle)),
+            ("rex:block:01a2", Ok("block:01a2")),
+            ("nvim:/run/orc.pipe", Err(PaneError::NotRex)),
+            ("/run/orc.pipe", Err(PaneError::NotRex)),
+            (":block:01a2", Err(PaneError::NotRex)),
+            ("rex:", Err(PaneError::NoBlock)),
         ];
 
         for (text, expected) in cases {
             let parsed = text.parse::<Pane>();
-            let observed = parsed
-                .as_ref()
-                .map(|pane| (pane.adapter(), pane.handle()))
-                .map_err(|error| *error);
+            let observed = parsed.as_ref().map(Pane::block).map_err(|error| *error);
             assert_eq!((text, observed), (text, expected));
         }
     }

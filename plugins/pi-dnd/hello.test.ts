@@ -3,10 +3,10 @@ import test from "node:test";
 
 import { actorName, paneOf } from "./hello.ts";
 
-test("a pi's pane is its Rex block, else its nvim server", () => {
+test("a pi's pane is its Rex block, and a pi outside Rex has none", () => {
 	const cases: [string, NodeJS.ProcessEnv, string | undefined][] = [
 		["rex", { REX_BLOCK: "block:01a2", NVIM: "/run/orc.pipe" }, "rex:block:01a2"],
-		["nvim", { NVIM: "/run/orc.pipe" }, "nvim:/run/orc.pipe"],
+		["nvim", { NVIM: "/run/orc.pipe" }, undefined],
 		["neither", {}, undefined],
 	];
 

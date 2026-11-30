@@ -102,9 +102,7 @@ pub(crate) mod tests {
                 dir: PathBuf::from("/code/repo-idle"),
                 source: PathBuf::from("/code/repo"),
             }),
-            "nvim:/run/3.pipe"
-                .parse()
-                .expect("a pane names an adapter and a handle"),
+            "rex:block:3".parse().expect("a pane is a Rex block"),
             Supervision::Supervised {
                 parent: id(1),
                 caps: Caps {

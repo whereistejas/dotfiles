@@ -908,9 +908,9 @@ pub(crate) mod tests {
     }
 
     fn pane(actor: &ActorId) -> Pane {
-        format!("nvim:/run/{actor}.pipe")
+        format!("rex:block:{actor}")
             .parse()
-            .expect("test panes name an adapter and a handle")
+            .expect("test panes are Rex blocks")
     }
 
     /// The process a test actor's pi runs as.

@@ -367,11 +367,11 @@ mod tests {
     use uuid::Uuid;
 
     use crate::actor::{ActorId, Pane, SessionFile};
-    use crate::host::{HostError, Launch};
+    use crate::host::Launch;
 
     use super::{
-        Placed, block, create_args, created, gone, inspected, label_args, launched, run_args,
-        running, tab_label, transfer_args, windowless,
+        Placed, create_args, created, gone, inspected, label_args, launched, run_args, running,
+        tab_label, transfer_args, windowless,
     };
 
     const BLOCK: &str = "block:01a22267-84c1-7b62-a8a6-5354b73be333";
@@ -381,7 +381,7 @@ mod tests {
 
     fn pane(text: &str) -> Pane {
         text.parse()
-            .expect("test panes name an adapter and a handle")
+            .expect("test panes are Rex blocks")
     }
 
     fn launch(model: Option<&str>, near: Option<Pane>) -> Launch {
@@ -687,21 +687,6 @@ mod tests {
 
         for (case, said, expected) in cases {
             assert_eq!((case, gone(&said)), (case, expected));
-        }
-    }
-
-    #[test]
-    fn the_rex_adapter_refuses_another_adapters_pane() {
-        let cases = [
-            ("its own", pane(&format!("rex:{BLOCK}")), Ok(BLOCK)),
-            ("nvim's", pane("nvim:/run/orc.pipe"), Err(())),
-        ];
-
-        for (case, pane, expected) in cases {
-            assert_eq!(
-                (case, block(&pane).map_err(|_: HostError| ())),
-                (case, expected)
-            );
         }
     }
 }

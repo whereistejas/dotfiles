@@ -185,9 +185,7 @@ mod tests {
     }
 
     fn pane() -> Pane {
-        "fake:1"
-            .parse()
-            .expect("a pane names an adapter and a handle")
+        "rex:block:1".parse().expect("a pane is a Rex block")
     }
 
     fn host() -> LocalHost<FakeTerminals> {
@@ -246,9 +244,7 @@ mod tests {
     fn a_label_goes_to_the_terminals_and_a_failed_one_is_only_logged() {
         let mut host = host();
         let name: Name = "orc".parse().expect("a valid name");
-        let failing: Pane = "fake:2"
-            .parse()
-            .expect("a pane names an adapter and a handle");
+        let failing: Pane = "rex:block:2".parse().expect("a pane is a Rex block");
         host.terminals.failing = Some(failing.clone());
 
         host.label(&pane(), &name, None);
