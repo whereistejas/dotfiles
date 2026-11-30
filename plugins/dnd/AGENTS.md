@@ -10,7 +10,13 @@ the `Terminals` port with its Rex adapter, `LocalHost`, the real `Host`, and the
 
 ## Running it
 
-`cargo run --release` from this folder starts the daemon in the foreground; it logs to stderr.
+The daemon runs as the launchd agent `config/launchd/xyz.whereistejas.dnd.plist`, linked into
+`~/Library/LaunchAgents/`. It runs `~/.cargo/bin/dnd`, so install a change with
+`cargo install --path plugins/dnd --locked` and restart it with
+`launchctl kickstart -k gui/$(id -u)/xyz.whereistejas.dnd`. It logs to
+`~/.local/state/dnd/dnd.log`, and first sources `~/.config/dnd/env` if that exists.
+`cargo run --release` from this folder starts a daemon in the foreground instead, logging to
+stderr.
 
 - The socket is `$DND_SOCKET`, else `~/.local/state/dnd/dnd.sock`, and the database is `dnd.db`
   beside it. A second daemon on the same socket exits with "dnd is already running"; a stale
@@ -19,7 +25,8 @@ the `Terminals` port with its Rex adapter, `LocalHost`, the real `Host`, and the
   workspace runs `agent-workspace`'s warm-up build.
 - Rex gives a pane the Rex server's environment, not the daemon's, so a launched pi gets
   `DND_SOCKET` and each variable in `PASSED` (`src/main.rs`) the daemon has, such as
-  `NODE_EXTRA_CA_CERTS`. Start the daemon from a shell that has them.
+  `NODE_EXTRA_CA_CERTS`. Set them in `~/.config/dnd/env`, or start a foreground daemon from a
+  shell that has them.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`, and the Rust rules in
 the global `AGENTS.md`. This file adds what is specific to dnd.
