@@ -643,8 +643,8 @@ impl Display for Refusal {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoSuchActor(Target::Id(id)) => write!(f, "no actor has the id {id:?}"),
-            Self::NoSuchActor(Target::Name(name)) => write!(f, "no actor is named {name:?}"),
-            Self::NameTaken(name) => write!(f, "an actor is already named {name:?}"),
+            Self::NoSuchActor(Target::Name(name)) => write!(f, "no actor is named \"{name}\""),
+            Self::NameTaken(name) => write!(f, "an actor is already named \"{name}\""),
             Self::CannotFree => CannotFree.fmt(f),
             Self::NotAncestor => f.write_str("only the user or an actor's ancestor can close it"),
             Self::Dead(id) => write!(f, "actor {id:?} is dead; resume it first"),

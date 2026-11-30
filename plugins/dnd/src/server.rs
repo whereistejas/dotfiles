@@ -17,13 +17,20 @@
 //! ```
 
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::mpsc::{self, Sender};
+use std::thread;
+use std::time::Duration;
 
-use crate::actor::ActorId;
-use crate::daemon::Daemon;
+use serde::Serialize;
+
+use crate::actor::{ActorId, Exit};
+use crate::daemon::{Daemon, Refusal};
 use crate::host::Host;
 use crate::store::Store;
+use crate::wire::{DaemonLine, Opening, PiLine, Response};
 
 /// Which connection an event is about, numbered by the socket loop as they're accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -73,27 +80,156 @@ impl<H: Host, S: Store, P: Peer> Server<H, S, P> {
         }
     }
 
-    pub fn handle(&mut self, _event: Event<P>) {
-        todo!()
+    pub fn handle(&mut self, event: Event<P>) {
+        match event {
+            Event::Opened(id, peer) => {
+                self.connections.insert(id, Connection::Opening(peer));
+            }
+            Event::Line(id, line) => self.line(id, &line),
+            Event::Closed(id) => self.closed(id),
+        }
+
+        if let Err(error) = self.store.save(self.daemon.state()) {
+            eprintln!("dnd: the state wasn't saved: {error}");
+        }
+        self.flush();
     }
+
+    fn line(&mut self, id: ConnectionId, line: &str) {
+        let Some(connection) = self.connections.get_mut(&id) else {
+            return;
+        };
+
+        match connection {
+            Connection::Opening(peer) => match serde_json::from_str(line) {
+                Ok(Opening::Command(command)) => {
+                    let response = answer(self.daemon.from_user(command));
+                    send(peer, &response);
+                    peer.close();
+                }
+                Ok(Opening::Pi(hello)) => {
+                    let actor = hello.actor;
+                    let Some(Connection::Opening(peer)) = self.connections.remove(&id) else {
+                        unreachable!("the connection was just found opening");
+                    };
+                    self.connections.insert(id, Connection::Pi(actor, peer));
+                    self.pis.insert(actor, id);
+                    self.daemon.connected(hello);
+                }
+                Err(error) => refuse(id, peer, line, &error),
+            },
+            Connection::Pi(actor, peer) => match serde_json::from_str(line) {
+                Ok(PiLine::Accepted(message)) => self.daemon.accepted(actor, &message),
+                Ok(PiLine::Consumed(message)) => self.daemon.consumed(actor, &message),
+                Ok(PiLine::Settled(outcome)) => self.daemon.settled(actor, outcome),
+                Ok(PiLine::Command(command)) => {
+                    let response = answer(self.daemon.from_actor(actor, command));
+                    send(peer, &DaemonLine::Response(response));
+                }
+                Err(error) => refuse(id, peer, line, &error),
+            },
+        }
+    }
+
+    /// A pi's connection closing is its exit, unless it has said hello on a newer one since.
+    fn closed(&mut self, id: ConnectionId) {
+        let Some(Connection::Pi(actor, _)) = self.connections.remove(&id) else {
+            return;
+        };
+        if self.pis.get(&actor) != Some(&id) {
+            return;
+        }
+
+        self.pis.remove(&actor);
+        let exit = Exit {
+            code: None,
+            tail: Vec::new(),
+        };
+        self.daemon.exited(&actor, exit);
+    }
+
+    /// Writes the host's outbox to the pis it's for, dropping what an unconnected pi would get.
+    fn flush(&mut self) {
+        for (actor, line) in self.daemon.host_mut().take_outbox() {
+            let peer = self
+                .pis
+                .get(&actor)
+                .and_then(|id| self.connections.get_mut(id));
+            if let Some(Connection::Pi(_, peer)) = peer {
+                send(peer, &line);
+            }
+        }
+    }
+}
+
+fn answer(result: Result<Response, Refusal>) -> Response {
+    result.unwrap_or_else(|refusal| Response::Refused(refusal.to_string()))
+}
+
+fn send(peer: &mut impl Peer, line: &impl Serialize) {
+    let line = serde_json::to_string(line).expect("the daemon's lines are plain JSON");
+    if let Err(error) = peer.send(&line) {
+        eprintln!("dnd: a line wasn't written: {error}");
+    }
+}
+
+/// Closes a connection that wrote a line it shouldn't have.
+fn refuse(id: ConnectionId, peer: &mut impl Peer, line: &str, error: &serde_json::Error) {
+    eprintln!("dnd: closing connection {}: {error}: {line}", id.0);
+    peer.close();
 }
 
 impl Peer for UnixStream {
-    fn send(&mut self, _line: &str) -> io::Result<()> {
-        todo!()
+    fn send(&mut self, line: &str) -> io::Result<()> {
+        self.write_all(format!("{line}\n").as_bytes())
     }
 
     fn close(&mut self) {
-        todo!()
+        // The client may be gone already, which is as closed as it gets.
+        let _ = self.shutdown(Shutdown::Both);
     }
 }
 
+/// How long a write to a client may block the daemon thread before it gives up on the line.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Accepts connections until the listener fails, handling every event on this thread.
 pub fn serve<H: Host, S: Store>(
-    _listener: UnixListener,
-    _server: Server<H, S, UnixStream>,
+    listener: UnixListener,
+    mut server: Server<H, S, UnixStream>,
 ) -> io::Result<()> {
-    todo!()
+    let (events, received) = mpsc::channel();
+    let accepting = thread::spawn(move || accept(&listener, &events));
+
+    for event in received {
+        server.handle(event);
+    }
+    accepting.join().expect("the accepting thread doesn't panic")
+}
+
+/// Hands each new connection to the daemon thread, then reads its lines on a thread of its own.
+fn accept(listener: &UnixListener, events: &Sender<Event<UnixStream>>) -> io::Result<()> {
+    for (n, stream) in (0..).zip(listener.incoming()) {
+        let stream = stream?;
+        let id = ConnectionId(n);
+        stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+        let reader = stream.try_clone()?;
+        if events.send(Event::Opened(id, stream)).is_err() {
+            return Ok(());
+        }
+
+        let events = events.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(reader).lines() {
+                let Ok(line) = line else { break };
+                if events.send(Event::Line(id, line)).is_err() {
+                    return;
+                }
+            }
+            let _ = events.send(Event::Closed(id));
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
