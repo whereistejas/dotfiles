@@ -19,7 +19,7 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Deserialize;
@@ -36,23 +36,25 @@ const ADAPTER: &str = "rex";
 pub struct RexTerminals {
     /// The `rex` binary.
     rex: PathBuf,
+    /// The daemon's socket, which every pi it launches connects to.
+    socket: PathBuf,
 }
 
 impl RexTerminals {
-    pub fn new(rex: PathBuf) -> Self {
-        Self { rex }
+    pub fn new(rex: PathBuf, socket: PathBuf) -> Self {
+        Self { rex, socket }
     }
 }
 
 impl Terminals for RexTerminals {
     fn launch(&mut self, launch: &Launch) -> Result<Pane, HostError> {
         if let Some(near) = launch.near.as_ref().and_then(|near| block(near).ok()) {
-            return launched(&self.rex(run_args(launch, near))?);
+            return launched(&self.rex(run_args(launch, near, &self.socket))?);
         }
 
         let session = self.new_session(&launch.name)?;
         let made = self
-            .rex(run_args(launch, &session))
+            .rex(run_args(launch, &session, &self.socket))
             .map_err(HostError::from)
             .and_then(|stdout| launched(&stdout));
         if made.is_err() {
@@ -165,7 +167,7 @@ struct Placed {
 
 /// The arguments to `rex` that launch pi in a new window of `session`, which a block's full id
 /// names too.
-fn run_args(launch: &Launch, session: &str) -> Vec<OsString> {
+fn run_args(launch: &Launch, session: &str, _socket: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = ["run", "--json", "--shell=none", "--focus=false", "--label"]
         .map(OsString::from)
         .into();
@@ -305,7 +307,7 @@ fn block(pane: &Pane) -> Result<&str, HostError> {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use uuid::Uuid;
 
@@ -344,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_runs_pi_on_its_session_in_a_background_window_of_the_session_given() {
+    fn a_launch_runs_pi_on_its_session_and_the_daemons_socket_in_a_background_window() {
         let base = [
             "run",
             "--json",
@@ -356,7 +358,14 @@ mod tests {
             "/code/repo-goblin",
             "-s",
         ];
-        let pi = ["--", "pi", "--session", "/sessions/g.jsonl"];
+        let pi = [
+            "--",
+            "env",
+            "DND_SOCKET=/state/dnd.sock",
+            "pi",
+            "--session",
+            "/sessions/g.jsonl",
+        ];
 
         let cases = [
             (
@@ -388,7 +397,8 @@ mod tests {
         ];
 
         for (case, launch, session, expected) in cases {
-            assert_eq!((case, run_args(&launch, session)), (case, expected));
+            let socket = Path::new("/state/dnd.sock");
+            assert_eq!((case, run_args(&launch, session, socket)), (case, expected));
         }
     }
 

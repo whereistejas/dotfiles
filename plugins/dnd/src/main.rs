@@ -39,7 +39,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let saved = store.load()?;
     let rex = env::var_os("DND_REX").map_or_else(|| PathBuf::from("rex"), PathBuf::from);
     let host = LocalHost::new(
-        RexTerminals::new(rex),
+        RexTerminals::new(rex, socket.clone()),
         Workspaces::new(WARM_UP),
         Sessions::new(home.join(".pi/agent/sessions")),
     );
