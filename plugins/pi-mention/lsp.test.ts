@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createCache, extractSymbolQuery, nvimServers, querySymbols, sessionSymbols, symbolRow } from "./lsp.ts";
+import { createCache, extractSymbolQuery, nvimRunDir, nvimServers, querySymbols, sessionSymbols, symbolRow } from "./lsp.ts";
 
 const symbol = { name: "bar", kind: "Method", container: "Foo", file: "/repo/src/a.rs", line: 3, col: 5 };
 
@@ -61,12 +62,49 @@ test("sessionSymbols merges the sessions that answer, and answers nothing when n
 	assert.equal(await sessionSymbols(["b", "c"].map(call), request, signal), undefined);
 });
 
-test("nvimServers lists every servery session next to $NVIM, $NVIM first", (t) => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mention-servery-"));
-	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-	for (const file of ["dotfi-1.pipe", "schem-2.pipe", "notes.txt"]) fs.writeFileSync(path.join(dir, file), "");
-	assert.deepEqual(nvimServers(path.join(dir, "schem-2.pipe")), [path.join(dir, "schem-2.pipe"), path.join(dir, "dotfi-1.pipe")]);
-	assert.deepEqual(nvimServers(path.join(dir, "missing", "nvim.0")), [path.join(dir, "missing", "nvim.0")]);
+test("nvimServers finds each running Neovim by the socket it started on its own, $NVIM first", (t) => {
+	const run = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mention-run-"));
+	t.after(() => fs.rmSync(run, { recursive: true, force: true }));
+	const socket = (dir, file) => {
+		fs.mkdirSync(path.join(run, dir), { recursive: true });
+		fs.writeFileSync(path.join(run, dir, file), "");
+		return path.join(run, dir, file);
+	};
+	const first = socket("a1B2c3", "nvim.100.0");
+	const second = socket("d4E5f6", "nvim.200.0");
+	socket("g7H8i9", "nvim.300.0");
+	socket("jKlMnO", "nvim.200.1");
+	socket("pQrStU", "notes.txt");
+	socket("servery", "dotfi-1.pipe");
+	const alive = (pid) => pid !== 300;
+
+	assert.deepEqual(nvimServers(undefined, run, alive), [first, second]);
+	assert.deepEqual(nvimServers(second, run, alive), [second, first]);
+	assert.deepEqual(nvimServers("/elsewhere/listen.sock", run, alive), ["/elsewhere/listen.sock", first, second]);
+	assert.deepEqual(nvimServers("/elsewhere/listen.sock", path.join(run, "missing"), alive), ["/elsewhere/listen.sock"]);
+	assert.deepEqual(nvimServers(undefined, path.join(run, "missing"), alive), []);
+});
+
+test("nvimServers finds a real Neovim by its v:servername", async (t) => {
+	try {
+		execFileSync("nvim", ["--version"], { stdio: "ignore" });
+	} catch {
+		t.skip("no nvim on PATH");
+		return;
+	}
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mention-nvim-"));
+	const out = path.join(dir, "servername");
+	const nvim = spawn("nvim", ["--clean", "--headless", "-c", `call writefile([v:servername], '${out}')`], { stdio: "ignore" });
+	t.after(() => {
+		nvim.kill();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	const deadline = Date.now() + 5_000;
+	while (!fs.existsSync(out) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+	const servername = fs.readFileSync(out, "utf8").trim();
+	assert.equal(path.dirname(path.dirname(servername)), nvimRunDir());
+	assert.ok(nvimServers(undefined).includes(servername));
 });
 
 test("querySymbols gives up once aborted or when Neovim fails", async () => {

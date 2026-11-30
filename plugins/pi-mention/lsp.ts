@@ -50,18 +50,21 @@ export function symbolRow(symbol: LspSymbol, cwd: string): { tag: string; detail
 	};
 }
 
-/** `$NVIM` and the other servery sessions, whose sockets servery keeps in the same folder. */
-export function nvimServers(server: string): string[] {
-	const dir = dirname(server);
-	let others: string[];
-	try {
-		others = readdirSync(dir)
-			.filter((file) => file.endsWith(".pipe"))
-			.map((file) => join(dir, file));
-	} catch {
-		others = [];
-	}
-	return [server, ...others.filter((other) => other !== server)];
+/** The folder whose subfolders hold each Neovim's `stdpath("run")`: `$TMPDIR/nvim.$USER`. */
+export function nvimRunDir(): string {
+	throw new Error("todo");
+}
+
+function isAlive(pid: number): boolean {
+	throw new Error("todo");
+}
+
+/**
+ * The socket each running Neovim started on its own, its `v:servername` `<run>/<dir>/nvim.<pid>.0`,
+ * with `nvim` (`$NVIM`) first when it is set.
+ */
+export function nvimServers(nvim: string | undefined, run = nvimRunDir(), alive = isAlive): string[] {
+	throw new Error("todo");
 }
 
 /** The symbols of every session with a client for `request.cwd`; undefined when none has one. */

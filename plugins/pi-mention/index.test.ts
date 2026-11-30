@@ -22,10 +22,11 @@ process.env.DND_SOCKET = path.join(os.tmpdir(), "pi-mention-no-dnd", "dnd.sock")
 
 function withEnv(t, env) {
 	const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
-	Object.assign(process.env, env);
-	t.after(() => {
-		for (const [key, value] of Object.entries(previous)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
-	});
+	const set = (vars) => {
+		for (const [key, value] of Object.entries(vars)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+	};
+	set(env);
+	t.after(() => set(previous));
 }
 
 for (const truncated of [false, true]) {
@@ -53,17 +54,22 @@ for (const truncated of [false, true]) {
 	});
 }
 
-test("@@<query> lists LSP symbols from Neovim and stays out of jj completion", async (t) => {
-	const previous = process.env.NVIM;
-	process.env.NVIM = "test-socket";
-	t.after(() => { if (previous === undefined) delete process.env.NVIM; else process.env.NVIM = previous; });
+test("@@<query> lists LSP symbols from the Neovims found by their own sockets and stays out of jj completion", async (t) => {
+	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-mention-tmp-"));
+	t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+	const socket = path.join(tmp, `nvim.${os.userInfo().username}`, "aBcDeF", `nvim.${process.pid}.0`);
+	fs.mkdirSync(path.dirname(socket), { recursive: true });
+	fs.writeFileSync(socket, "");
+	withEnv(t, { TMPDIR: tmp, NVIM: undefined });
 
 	let start;
 	const providers = [];
+	const servers = new Set();
 	const pi = {
 		on: (name, handler) => { if (name === "session_start") start = handler; },
 		async exec(command, args) {
 			if (command === "nvim") {
+				servers.add(args[args.indexOf("--server") + 1]);
 				const symbols = [{ name: "bar", kind: "Method", container: "Foo", file: `${process.cwd()}/src/a.rs`, line: 3, col: 5 }];
 				return { code: 0, stdout: JSON.stringify({ done: true, clients: 1, symbols }), stderr: "", truncated: false };
 			}
@@ -78,6 +84,7 @@ test("@@<query> lists LSP symbols from Neovim and stays out of jj completion", a
 	const result = await provider.getSuggestions(["see @@bar"], 0, 9, { signal: new AbortController().signal });
 	assert.equal(result.prefix, "@@bar");
 	assert.deepEqual(result.items.map(item => item.value), ["src/a.rs:3:5 (Foo.bar)"]);
+	assert.deepEqual([...servers], [socket]);
 });
 
 test("@ and @gg: list the live dnd actors but this session, marked free or supervised", async (t) => {
@@ -148,7 +155,7 @@ test("@<goblin>@@<query> looks symbols up in that goblin's workspace", async (t)
 		dnd.close();
 		fs.rmSync(home, { recursive: true, force: true });
 	});
-	withEnv(t, { NVIM: "test-socket", DND_SOCKET: dnd.socket });
+	withEnv(t, { NVIM: "test-socket", TMPDIR: home, DND_SOCKET: dnd.socket });
 
 	let start;
 	const providers = [];
