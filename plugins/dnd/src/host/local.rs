@@ -1,7 +1,8 @@
 //! [`LocalHost`], the [`Host`] the binary runs with, on this machine.
 //!
 //! It launches and stops pis through a [`Terminals`] adapter, adds and removes jj workspaces
-//! through [`Workspaces`], and writes and reads session files through [`Sessions`] and `peek`.
+//! through [`Workspaces`], writes and reads session files through [`Sessions`] and `peek`, and
+//! finds and ends actors' processes through [`Processes`].
 //! It doesn't own the pis' connections: a pushed line waits in its outbox until the socket loop
 //! [takes](Host::take_outbox) it and writes it.
 //!
@@ -21,6 +22,7 @@ use crate::message::MessageId;
 use crate::terminal::Terminals;
 use crate::wire::DaemonLine;
 
+use super::process::{Pid, Processes, Snapshot};
 use super::session::{Sessions, peek};
 use super::workspace::Workspaces;
 use super::{Host, HostError, Launch};
@@ -29,6 +31,7 @@ pub struct LocalHost<T> {
     terminals: T,
     workspaces: Workspaces,
     sessions: Sessions,
+    processes: Processes,
     outbox: Vec<(ActorId, DaemonLine)>,
 }
 
@@ -38,6 +41,7 @@ impl<T: Terminals> LocalHost<T> {
             terminals,
             workspaces,
             sessions,
+            processes: Processes::default(),
             outbox: Vec::new(),
         }
     }
@@ -75,6 +79,19 @@ impl<T: Terminals> Host for LocalHost<T> {
     fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>) {
         if let Err(error) = self.terminals.label(pane, name, near) {
             eprintln!("dnd: the tab of {name} wasn't labelled: {error}");
+        }
+    }
+
+    fn processes(&mut self) -> Snapshot {
+        self.processes.snapshot().unwrap_or_else(|error| {
+            eprintln!("dnd: the processes weren't listed: {error}");
+            Snapshot::default()
+        })
+    }
+
+    fn kill(&mut self, actor: &ActorId, pi: Option<Pid>) {
+        if let Err(error) = self.processes.kill(actor, pi) {
+            eprintln!("dnd: the processes of {actor} weren't all ended: {error}");
         }
     }
 

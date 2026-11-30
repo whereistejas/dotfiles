@@ -2,15 +2,18 @@
 //! against a fake.
 //!
 //! [`Host`] adds and removes jj workspaces, prepares sessions, launches, stops and moves the
-//! terminals that run pi, each named by a [`Pane`], pushes [`DaemonLine`]s to connected pis, and supplies the clock and message ids.
+//! terminals that run pi, each named by a [`Pane`], finds and ends the processes actors' pis
+//! started, pushes [`DaemonLine`]s to connected pis, and supplies the clock and message ids.
 //! [`Launch`] is what a launch needs; [`HostError`] is how any of it fails.
 //!
 //! [`local::LocalHost`] is the host the binary runs with. It launches through a
 //! [`Terminals`](crate::terminal::Terminals) adapter, keeps jj workspaces with
-//! [`workspace::Workspaces`] and session files with [`session::Sessions`], and leaves pushed lines
+//! [`workspace::Workspaces`], session files with [`session::Sessions`] and actors' processes with
+//! [`process::Processes`], and leaves pushed lines
 //! in an outbox for the socket loop to write.
 
 pub mod local;
+pub mod process;
 pub mod session;
 pub mod workspace;
 
@@ -24,6 +27,8 @@ use crate::actor::{ActorId, Name, Pane, SessionFile, Workspace};
 use crate::command::{Context, Model};
 use crate::message::MessageId;
 use crate::wire::DaemonLine;
+
+use self::process::{Pid, Snapshot};
 
 pub trait Host {
     /// Adds a jj workspace named after the actor, beside the one at `from`, on `from`'s working-copy
@@ -52,6 +57,14 @@ pub trait Host {
     /// Labels an actor's terminal with its name and its role on every hello, so a reconnect or a
     /// rename relabels it. A label is cosmetic, so a failure only goes to the log.
     fn label(&mut self, pane: &Pane, name: &Name, near: Option<&Pane>);
+
+    /// The processes running now, to find each actor's in with [`Snapshot::of`]. A failure only
+    /// goes to the log, and leaves the snapshot empty.
+    fn processes(&mut self) -> Snapshot;
+
+    /// Ends the processes the actor's pi started, `pi` being its pi's process if it said. It's
+    /// best effort, so a failure only goes to the log.
+    fn kill(&mut self, actor: &ActorId, pi: Option<Pid>);
 
     /// A compact view of the session's latest turns.
     fn peek(&mut self, session: &SessionFile) -> Result<String, HostError>;

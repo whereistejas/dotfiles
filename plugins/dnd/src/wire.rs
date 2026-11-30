@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::{Actor, ActorId, Name, Pane, SessionFile, Supervision};
 use crate::command::{ActorCommand, UserCommand};
+use crate::host::process::Pid;
 use crate::message::{Envelope, MessageId, Outcome};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -40,6 +41,9 @@ pub struct Hello {
     pub session: SessionFile,
     pub cwd: PathBuf,
     pub pane: Pane,
+    /// pi's process, so the daemon finds what runs under it. An older extension doesn't say.
+    #[serde(default)]
+    pub pid: Option<Pid>,
 }
 
 /// Every later line from a pi.
@@ -70,10 +74,19 @@ pub enum DaemonLine {
 pub enum Response {
     Done,
     Spawned(ActorId),
-    Actors(Vec<Actor>),
+    Actors(Vec<Listed>),
     /// A compact view of an actor's progress, for `peek`.
     Progress(String),
     Refused(String),
+}
+
+/// An actor as `list` shows it: its fields, and how many processes its pi started that still
+/// run, as far as [`Snapshot::of`](crate::host::process::Snapshot::of) finds them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    pub actor: Actor,
+    pub processes: usize,
 }
 
 #[cfg(test)]
@@ -84,6 +97,7 @@ mod tests {
 
     use crate::actor::{ActorId, SessionFile};
     use crate::command::{ActorCommand, Target};
+    use crate::host::process::Pid;
     use crate::message::{MessageId, Outgoing, WhenBusy};
 
     use super::{Hello, Opening, PiLine};
@@ -93,7 +107,7 @@ mod tests {
     #[test]
     fn a_pi_opens_with_hello_then_sends_commands() {
         let hello = format!(
-            r#"{{"pi":{{"actor":"{UUID}","name":"orc","session":"/sessions/orc.jsonl","cwd":"/repo","pane":"nvim:/run/orc.pipe"}}}}"#
+            r#"{{"pi":{{"actor":"{UUID}","name":"orc","session":"/sessions/orc.jsonl","cwd":"/repo","pane":"nvim:/run/orc.pipe","pid":4242}}}}"#
         );
         let send = r#"{"command":{"send":{"to":"goblin-75","message":{"id":"m1","text":"skip the tests","when_busy":"steer"}}}}"#;
 
@@ -106,6 +120,7 @@ mod tests {
             pane: "nvim:/run/orc.pipe"
                 .parse()
                 .expect("a pane names an adapter and a handle"),
+            pid: Some(Pid::from(4242)),
         });
         let expected_send = PiLine::Command(ActorCommand::Send {
             to: Target::Name("goblin-75".parse().expect("a valid name")),

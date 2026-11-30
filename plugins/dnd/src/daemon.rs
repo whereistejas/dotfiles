@@ -27,7 +27,7 @@ use crate::actor::{
 use crate::command::{ActorCommand, Folder, Spawn, Target, UserCommand};
 use crate::host::{Host, HostError, Launch};
 use crate::message::{Body, Delivery, Envelope, MessageId, Notice, Outcome, Outgoing, Tracked};
-use crate::wire::{DaemonLine, Hello, Response};
+use crate::wire::{DaemonLine, Hello, Listed, Response};
 
 pub struct Daemon<H> {
     host: H,
@@ -97,9 +97,7 @@ impl<H: Host> Daemon<H> {
             UserCommand::Resume(target) => self.resume(&target),
             UserCommand::Send { to, message } => self.send(&to, message, Author::User),
             UserCommand::Peek(target) => self.peek(&target),
-            UserCommand::List => Ok(Response::Actors(
-                self.state.actors.values().cloned().collect(),
-            )),
+            UserCommand::List => Ok(self.list()),
             UserCommand::Close(target) => {
                 let id = self.resolve(&target)?;
                 self.close(&id)
@@ -126,9 +124,7 @@ impl<H: Host> Daemon<H> {
             ActorCommand::Resume(target) => self.resume(&target),
             ActorCommand::Send { to, message } => self.send(&to, message, Author::Actor(*by)),
             ActorCommand::Peek(target) => self.peek(&target),
-            ActorCommand::List => Ok(Response::Actors(
-                self.state.actors.values().cloned().collect(),
-            )),
+            ActorCommand::List => Ok(self.list()),
             ActorCommand::Close(target) => {
                 let id = self.resolve(&target)?;
                 if !self.ancestors(&id).contains(by) {
@@ -141,6 +137,19 @@ impl<H: Host> Daemon<H> {
 }
 
 impl<H: Host> Daemon<H> {
+    fn list(&mut self) -> Response {
+        Response::Actors(
+            self.state
+                .actors
+                .values()
+                .map(|actor| Listed {
+                    actor: actor.clone(),
+                    processes: 0,
+                })
+                .collect(),
+        )
+    }
+
     fn spawn(
         &mut self,
         spawn: Spawn,
@@ -318,6 +327,7 @@ impl<H: Host> Daemon<H> {
             session,
             cwd,
             pane,
+            pid: _,
         } = hello;
 
         if !self.state.actors.contains_key(&id) {
@@ -688,6 +698,7 @@ pub(crate) mod tests {
         Actor, ActorId, Caps, Exit, Name, Pane, Place, SessionFile, Status, Supervision, Workspace,
     };
     use crate::command::{ActorCommand, Context, Folder, Spawn, Target, UserCommand};
+    use crate::host::process::{Pid, Snapshot};
     use crate::host::{Host, HostError, Launch};
     use crate::message::{Body, MessageId, Notice, Outcome, Outgoing, WhenBusy};
     use crate::wire::{DaemonLine, Hello, Response};
@@ -704,6 +715,7 @@ pub(crate) mod tests {
         failing_stop: Option<Pane>,
         failing_rehome: bool,
         launched: HashMap<ActorId, Launch>,
+        processes: Snapshot,
         outbox: Vec<(ActorId, DaemonLine)>,
     }
 
@@ -717,6 +729,8 @@ pub(crate) mod tests {
         Rehome(Pane, Option<Pane>),
         /// A pane, the name it's labelled with, and its parent's pane.
         Label(Pane, Name, Option<Pane>),
+        /// An actor, and its pi's process.
+        Kill(ActorId, Option<Pid>),
         Push(ActorId, DaemonLine),
     }
 
@@ -735,6 +749,7 @@ pub(crate) mod tests {
                 session: launch.session.clone(),
                 cwd: launch.cwd.clone(),
                 pane: pane(actor),
+                pid: Some(pid(actor)),
             }
         }
 
@@ -751,6 +766,7 @@ pub(crate) mod tests {
                     | Call::Stop(_)
                     | Call::Rehome(..)
                     | Call::Label(..)
+                    | Call::Kill(..)
                     | Call::Push(..) => None,
                 })
                 .collect()
@@ -769,6 +785,7 @@ pub(crate) mod tests {
                     | Call::Stop(_)
                     | Call::Rehome(..)
                     | Call::Label(..)
+                    | Call::Kill(..)
                     | Call::Push(..) => None,
                 })
                 .collect()
@@ -839,6 +856,14 @@ pub(crate) mod tests {
                 .push(Call::Label(pane.clone(), name.clone(), near.cloned()));
         }
 
+        fn processes(&mut self) -> Snapshot {
+            self.processes.clone()
+        }
+
+        fn kill(&mut self, actor: &ActorId, pi: Option<Pid>) {
+            self.calls.push(Call::Kill(*actor, pi));
+        }
+
         fn peek(&mut self, _: &SessionFile) -> Result<String, HostError> {
             Ok(String::new())
         }
@@ -866,6 +891,12 @@ pub(crate) mod tests {
         format!("nvim:/run/{actor}.pipe")
             .parse()
             .expect("test panes name an adapter and a handle")
+    }
+
+    /// The process a test actor's pi runs as.
+    fn pid(actor: &ActorId) -> Pid {
+        let low = u32::from_str_radix(&actor.to_string()[32..], 16).expect("a uuid ends in hex");
+        Pid::from(10_000 + low)
     }
 
     fn name(name: &str) -> Name {
@@ -920,6 +951,7 @@ pub(crate) mod tests {
             session,
             cwd: PathBuf::from("/repo"),
             pane: pane(&id),
+            pid: Some(pid(&id)),
         });
         id
     }
@@ -994,11 +1026,22 @@ pub(crate) mod tests {
     }
 
     fn listed(daemon: &mut Daemon<FakeHost>) -> Vec<Actor> {
+        counted(daemon)
+            .into_iter()
+            .map(|(actor, _)| actor)
+            .collect()
+    }
+
+    /// Each actor `list` shows, with its count of processes.
+    fn counted(daemon: &mut Daemon<FakeHost>) -> Vec<(Actor, usize)> {
         match daemon
             .from_user(UserCommand::List)
             .expect("list always succeeds")
         {
-            Response::Actors(actors) => actors,
+            Response::Actors(listed) => listed
+                .into_iter()
+                .map(|listed| (listed.actor, listed.processes))
+                .collect(),
             other => panic!("list answered {other:?}"),
         }
     }
@@ -1774,13 +1817,47 @@ pub(crate) mod tests {
             .expect("the user closes anything");
 
         let expected = [
+            Call::Kill(reader, Some(pid(&reader))),
             Call::Stop(pane(&reader)),
+            Call::Kill(owner, Some(pid(&owner))),
             Call::Stop(pane(&owner)),
             Call::RemoveWorkspace(PathBuf::from("/code/repo-owner")),
+            Call::Kill(orc, Some(pid(&orc))),
             Call::Stop(pane(&orc)),
         ];
         assert_eq!(daemon.host().effects()[before..], expected);
         assert_eq!(listed(&mut daemon), []);
+    }
+
+    #[test]
+    fn list_counts_the_processes_under_each_live_pi_or_carrying_its_actors_id() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        let ps = format!(
+            "  20 {orc_pi} /bin/bash -c cargo test\n\
+             \x20 21    20 cargo test\n\
+             \x20 30     1 python3 DND_ACTOR={goblin}\n",
+            orc_pi = pid(&orc),
+        );
+        daemon.host_mut().processes = Snapshot::parse(&ps, Pid::from(99_999));
+
+        let count = |daemon: &mut Daemon<FakeHost>, id: &ActorId| {
+            counted(daemon)
+                .into_iter()
+                .find_map(|(actor, processes)| (actor.id() == id).then_some(processes))
+                .expect("listed")
+        };
+        let live = [("the orc", orc, 2), ("the goblin", goblin, 1)];
+        for (case, id, expected) in live {
+            assert_eq!((case, count(&mut daemon, &id)), (case, expected));
+        }
+
+        daemon.exited(&orc, exit());
+        assert_eq!(
+            ("the dead orc", count(&mut daemon, &orc)),
+            ("the dead orc", 0)
+        );
     }
 
     #[test]
@@ -1812,6 +1889,7 @@ pub(crate) mod tests {
             session,
             cwd: PathBuf::from("/repo"),
             pane: pane(&id),
+            pid: None,
         });
         id
     }
@@ -1913,6 +1991,7 @@ pub(crate) mod tests {
                 | Call::Stop(_)
                 | Call::Rehome(..)
                 | Call::Label(..)
+                | Call::Kill(..)
                 | Call::Push(..) => None,
             });
             assert_eq!(
@@ -2011,6 +2090,7 @@ pub(crate) mod tests {
                 | Call::Stop(_)
                 | Call::Rehome(..)
                 | Call::Label(..)
+                | Call::Kill(..)
                 | Call::Push(..) => None,
             })
             .collect();
