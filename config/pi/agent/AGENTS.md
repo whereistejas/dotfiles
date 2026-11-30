@@ -116,8 +116,10 @@ project or a known directory.
   - **Subagent** (`dnd` spawn with `fresh: true`) when the task fits
     in a written brief: base, files, steps, checks, what to push. Mechanical refactors,
     rebases, lockfile bumps and doc syncs are all of this kind. It starts with no
-    conversation, so every turn is fast and you can pick the model (sonnet for code,
-    haiku for ops)
+    conversation, so every turn is fast and you can pick the model:
+    `anthropic/claude-sonnet-5-5` for code, `anthropic/claude-haiku-5-5` for ops.
+    Use exactly these ids; never guess one or take it from `enabledModels`, `models.json`
+    or pi's model catalog, which still list retired models that answer 404
   - **Forked goblin** (`dnd` spawn without `fresh`) only when the task needs this
     conversation's unwritten context (open judgement calls, nuance from the discussion)
     and the conversation is still short

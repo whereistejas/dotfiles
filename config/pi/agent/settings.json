@@ -7,7 +7,7 @@
   "defaultThinkingLevel": "high",
   "enabledModels": [
     "anthropic/claude-opus-5-5:high",
-    "anthropic/claude-sonnet-5:high"
+    "anthropic/claude-sonnet-5-5:high"
   ],
   "packages": [
     "git:github.com/mvzink/jj-hunk-tool",
