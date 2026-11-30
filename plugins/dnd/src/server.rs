@@ -1,0 +1,343 @@
+//! The daemon's socket: the connections of pi and servery, and the lines on them.
+//!
+//! [`serve`] accepts connections on `dnd.sock` and gives each a reader thread, which turns what
+//! the client writes into [`Event`]s on one channel. One thread owns the [`Server`] and handles
+//! the events in order. The [`Server`] holds the [`Daemon`], the [`Store`] and each connection's
+//! [`Peer`], the end the daemon writes to. After every event it saves the daemon's state and writes
+//! the host's outbox to the connected pis. A line for an actor with no connection is dropped: its
+//! message stays queued in the daemon, which sends it again on the actor's next hello.
+//!
+//! A connection opens with an [`Opening`]. A user command gets one [`Response`] and the
+//! connection closes. A pi's hello makes the connection that actor's until it closes, which the
+//! daemon takes as the pi's exit.
+//!
+//! ```text
+//!   Opened ──▶ Opening ──Command──▶ Response, closed
+//!                      └─Hello────▶ Pi ──PiLine…──▶ Closed: the actor exited
+//! ```
+
+use std::collections::HashMap;
+use std::io;
+use std::os::unix::net::{UnixListener, UnixStream};
+
+use crate::actor::ActorId;
+use crate::daemon::Daemon;
+use crate::host::Host;
+use crate::store::Store;
+
+/// Which connection an event is about, numbered by the socket loop as they're accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ConnectionId(pub u64);
+
+/// What happens on the socket, in the order the daemon thread handles it.
+pub enum Event<P> {
+    /// A client connected; the daemon writes to it through `P`.
+    Opened(ConnectionId, P),
+    /// The client wrote a line.
+    Line(ConnectionId, String),
+    /// The client went away, or the daemon closed the connection.
+    Closed(ConnectionId),
+}
+
+/// The daemon's end of a connection.
+pub trait Peer {
+    /// Writes the line and a newline.
+    fn send(&mut self, line: &str) -> io::Result<()>;
+
+    /// Ends the connection. Its reader then reports it [`Closed`](Event::Closed).
+    fn close(&mut self);
+}
+
+pub struct Server<H, S, P> {
+    daemon: Daemon<H>,
+    store: S,
+    connections: HashMap<ConnectionId, Connection<P>>,
+    /// The connection each connected actor's pi said hello on.
+    pis: HashMap<ActorId, ConnectionId>,
+}
+
+enum Connection<P> {
+    /// Waiting for its [`Opening`].
+    Opening(P),
+    /// A pi's, after its hello.
+    Pi(ActorId, P),
+}
+
+impl<H: Host, S: Store, P: Peer> Server<H, S, P> {
+    pub fn new(daemon: Daemon<H>, store: S) -> Self {
+        Self {
+            daemon,
+            store,
+            connections: HashMap::new(),
+            pis: HashMap::new(),
+        }
+    }
+
+    pub fn handle(&mut self, _event: Event<P>) {
+        todo!()
+    }
+}
+
+impl Peer for UnixStream {
+    fn send(&mut self, _line: &str) -> io::Result<()> {
+        todo!()
+    }
+
+    fn close(&mut self) {
+        todo!()
+    }
+}
+
+/// Accepts connections until the listener fails, handling every event on this thread.
+pub fn serve<H: Host, S: Store>(
+    _listener: UnixListener,
+    _server: Server<H, S, UnixStream>,
+) -> io::Result<()> {
+    todo!()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::io;
+    use std::rc::Rc;
+
+    use serde_json::{Value, json};
+    use uuid::Uuid;
+
+    use crate::actor::{ActorId, Exit, Status};
+    use crate::daemon::Daemon;
+    use crate::daemon::tests::FakeHost;
+    use crate::store::Store;
+    use crate::store::sqlite::SqliteStore;
+
+    use super::{ConnectionId, Event, Peer, Server};
+
+    /// What a client read, shared with the test that plays it.
+    #[derive(Clone, Default)]
+    struct FakePeer(Rc<RefCell<Wire>>);
+
+    #[derive(Default)]
+    struct Wire {
+        lines: Vec<Value>,
+        closed: bool,
+    }
+
+    impl Peer for FakePeer {
+        fn send(&mut self, line: &str) -> io::Result<()> {
+            let line = serde_json::from_str(line).expect("the daemon writes JSON lines");
+            self.0.borrow_mut().lines.push(line);
+            Ok(())
+        }
+
+        fn close(&mut self) {
+            self.0.borrow_mut().closed = true;
+        }
+    }
+
+    impl FakePeer {
+        fn lines(&self) -> Vec<Value> {
+            self.0.borrow().lines.clone()
+        }
+
+        fn closed(&self) -> bool {
+            self.0.borrow().closed
+        }
+    }
+
+    type TestServer = Server<FakeHost, SqliteStore, FakePeer>;
+
+    fn server() -> TestServer {
+        Server::new(
+            Daemon::new(FakeHost::default()),
+            SqliteStore::in_memory().expect("an in-memory database opens"),
+        )
+    }
+
+    fn actor(n: u128) -> ActorId {
+        ActorId::from(Uuid::from_u128(n))
+    }
+
+    /// A client on connection `n`.
+    fn open(server: &mut TestServer, n: u64) -> FakePeer {
+        let peer = FakePeer::default();
+        server.handle(Event::Opened(ConnectionId(n), peer.clone()));
+        peer
+    }
+
+    fn say(server: &mut TestServer, n: u64, line: Value) {
+        server.handle(Event::Line(ConnectionId(n), line.to_string()));
+    }
+
+    /// The pi of actor `n` saying hello on connection `connection`, as `name`.
+    fn pi(server: &mut TestServer, connection: u64, n: u128, name: &str) -> FakePeer {
+        let peer = open(server, connection);
+        say(
+            server,
+            connection,
+            json!({"pi": {
+                "actor": actor(n),
+                "name": name,
+                "session": format!("/sessions/{n}.jsonl"),
+                "cwd": "/repo",
+                "pane": format!("rex:block:{n}"),
+            }}),
+        );
+        peer
+    }
+
+    fn status(server: &TestServer, n: u128) -> Option<Status> {
+        server
+            .daemon
+            .state()
+            .actors()
+            .find(|found| *found.id() == actor(n))
+            .map(|found| found.status().clone())
+    }
+
+    #[test]
+    fn a_hello_registers_the_pi_and_tells_it_its_supervision() {
+        let mut server = server();
+
+        let orc = pi(&mut server, 1, 1, "orc");
+
+        assert_eq!(orc.lines(), [json!({"supervision": "free"})]);
+        assert_eq!(status(&server, 1), Some(Status::Idle));
+    }
+
+    #[test]
+    fn a_pis_command_gets_its_response_on_its_connection() {
+        let mut server = server();
+        let orc = pi(&mut server, 1, 1, "orc");
+
+        say(&mut server, 1, json!({"command": {"peek": "nobody"}}));
+
+        assert_eq!(
+            orc.lines().last(),
+            Some(&json!({"response": {"refused": "no actor is named \"nobody\""}}))
+        );
+        assert!(!orc.closed());
+    }
+
+    #[test]
+    fn a_user_command_gets_one_response_then_its_connection_closes() {
+        let cases = [
+            (json!({"command": "list"}), json!({"actors": []})),
+            (
+                json!({"command": {"close": "nobody"}}),
+                json!({"refused": "no actor is named \"nobody\""}),
+            ),
+        ];
+
+        for (command, expected) in cases {
+            let mut server = server();
+            let user = open(&mut server, 1);
+
+            say(&mut server, 1, command.clone());
+
+            assert_eq!(
+                (&command, user.lines(), user.closed()),
+                (&command, vec![expected], true)
+            );
+        }
+    }
+
+    #[test]
+    fn a_pis_dropped_connection_marks_its_actor_exited() {
+        let mut server = server();
+        pi(&mut server, 1, 1, "orc");
+
+        server.handle(Event::Closed(ConnectionId(1)));
+
+        let exit = Exit {
+            code: None,
+            tail: Vec::new(),
+        };
+        assert_eq!(status(&server, 1), Some(Status::Dead(exit)));
+    }
+
+    #[test]
+    fn an_old_connection_closing_leaves_a_pi_that_said_hello_again_alone() {
+        let mut server = server();
+        pi(&mut server, 1, 1, "orc");
+        pi(&mut server, 2, 1, "orc");
+
+        server.handle(Event::Closed(ConnectionId(1)));
+
+        assert_eq!(status(&server, 1), Some(Status::Idle));
+    }
+
+    #[test]
+    fn every_line_is_saved() {
+        let mut server = server();
+
+        pi(&mut server, 1, 1, "orc");
+        let after_hello = server.daemon.state().clone();
+        let saved_after_hello = server.store.load().expect("the store loads");
+        server.handle(Event::Closed(ConnectionId(1)));
+        let saved_after_close = server.store.load().expect("the store loads");
+
+        assert_eq!(saved_after_hello, after_hello);
+        assert_eq!(saved_after_close, *server.daemon.state());
+        assert_ne!(saved_after_hello, saved_after_close);
+    }
+
+    #[test]
+    fn a_pushed_line_reaches_its_recipients_connection_only() {
+        let mut server = server();
+        let sender = pi(&mut server, 1, 1, "sender");
+        let recipient = pi(&mut server, 2, 2, "recipient");
+        let bystander = pi(&mut server, 3, 3, "bystander");
+
+        say(
+            &mut server,
+            1,
+            json!({"command": {"send": {"to": "recipient", "message": {"id": "m1", "text": "hi", "when_busy": "steer"}}}}),
+        );
+
+        let delivered = recipient.lines()[1]["deliver"].clone();
+        assert_eq!(
+            (&delivered["id"], &delivered["body"]),
+            (
+                &json!("m1"),
+                &json!({"request": {"text": "hi", "when_busy": "steer"}})
+            )
+        );
+        assert_eq!(sender.lines().last(), Some(&json!({"response": "done"})));
+        assert_eq!(bystander.lines(), [json!({"supervision": "free"})]);
+    }
+
+    #[test]
+    fn a_line_that_does_not_parse_closes_its_connection_unanswered() {
+        let cases = [
+            ("garbage", false, "not json".to_owned()),
+            (
+                "a pi line before hello",
+                false,
+                json!({"accepted": "m1"}).to_string(),
+            ),
+            (
+                "a hello after hello",
+                true,
+                json!({"pi": {"actor": actor(1)}}).to_string(),
+            ),
+        ];
+
+        for (case, said_hello, line) in cases {
+            let mut server = server();
+            let client = if said_hello {
+                pi(&mut server, 1, 1, "orc")
+            } else {
+                open(&mut server, 1)
+            };
+            let before = client.lines().len();
+
+            server.handle(Event::Line(ConnectionId(1), line));
+
+            assert_eq!(
+                (case, client.lines().len(), client.closed()),
+                (case, before, true)
+            );
+        }
+    }
+}

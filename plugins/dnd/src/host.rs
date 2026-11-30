@@ -59,8 +59,12 @@ pub trait Host {
     /// A compact view of the session's latest turns.
     fn peek(&mut self, session: &SessionFile) -> Result<String, HostError>;
 
-    /// Sends a line to the actor's pi, which is connected.
+    /// Sends a line to the actor's pi, which is connected. It goes out when the socket loop
+    /// [takes](Host::take_outbox) it.
     fn push(&mut self, to: &ActorId, line: DaemonLine);
+
+    /// The lines pushed since the last call, in the order they were pushed.
+    fn take_outbox(&mut self) -> Vec<(ActorId, DaemonLine)>;
 
     fn now(&self) -> SystemTime;
 

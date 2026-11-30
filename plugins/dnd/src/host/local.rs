@@ -3,7 +3,7 @@
 //! It launches and stops pis through a [`Terminals`] adapter, adds and removes jj workspaces
 //! through [`Workspaces`], and writes and reads session files through [`Sessions`] and `peek`.
 //! It doesn't own the pis' connections: a pushed line waits in its outbox until the socket loop
-//! [takes](LocalHost::take_outbox) it and writes it.
+//! [takes](Host::take_outbox) it and writes it.
 //!
 //! ```text
 //!   Daemon ──push──▶ LocalHost.outbox ──take_outbox──▶ socket loop ──▶ pi
@@ -40,11 +40,6 @@ impl<T: Terminals> LocalHost<T> {
             sessions,
             outbox: Vec::new(),
         }
-    }
-
-    /// The lines pushed since the last call, in the order they were pushed.
-    pub fn take_outbox(&mut self) -> Vec<(ActorId, DaemonLine)> {
-        mem::take(&mut self.outbox)
     }
 }
 
@@ -83,6 +78,10 @@ impl<T: Terminals> Host for LocalHost<T> {
 
     fn push(&mut self, to: &ActorId, line: DaemonLine) {
         self.outbox.push((*to, line));
+    }
+
+    fn take_outbox(&mut self) -> Vec<(ActorId, DaemonLine)> {
+        mem::take(&mut self.outbox)
     }
 
     fn now(&self) -> SystemTime {

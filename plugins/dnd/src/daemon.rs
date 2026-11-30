@@ -672,8 +672,9 @@ impl From<HostError> for Refusal {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::{BTreeSet, HashMap};
+    use std::mem;
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
 
@@ -691,7 +692,7 @@ mod tests {
 
     /// Hands out ids 1, 2, 3, … and records what the daemon asked of the world.
     #[derive(Default)]
-    struct FakeHost {
+    pub(crate) struct FakeHost {
         next: u128,
         calls: Vec<Call>,
         failing_launch: bool,
@@ -699,6 +700,7 @@ mod tests {
         failing_stop: Option<Pane>,
         failing_rehome: bool,
         launched: HashMap<ActorId, Launch>,
+        outbox: Vec<(ActorId, DaemonLine)>,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -829,7 +831,12 @@ mod tests {
         }
 
         fn push(&mut self, to: &ActorId, line: DaemonLine) {
-            self.calls.push(Call::Push(*to, line));
+            self.calls.push(Call::Push(*to, line.clone()));
+            self.outbox.push((*to, line));
+        }
+
+        fn take_outbox(&mut self) -> Vec<(ActorId, DaemonLine)> {
+            mem::take(&mut self.outbox)
         }
 
         fn now(&self) -> SystemTime {
@@ -1919,7 +1926,7 @@ mod tests {
         daemon.exited(&orc, exit());
         daemon.settled(&goblin, answered("done"));
 
-        let host = std::mem::take(daemon.host_mut());
+        let host = mem::take(daemon.host_mut());
         let mut daemon = Daemon::restart(host, daemon.state().clone());
 
         let statuses = [

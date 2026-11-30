@@ -23,6 +23,7 @@ pub mod command;
 pub mod daemon;
 pub mod host;
 pub mod message;
+pub mod server;
 pub mod store;
 pub mod terminal;
 pub mod wire;
