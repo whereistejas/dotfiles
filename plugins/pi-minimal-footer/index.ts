@@ -134,9 +134,6 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
-		// Initial refresh before mounting the footer so the first frame is correct.
-		await refresh(ctx.cwd);
-
 		const info = await findRepoInfo(ctx.cwd);
 		repoName = basename(info.repoRoot ?? ctx.cwd);
 		const scheduleRefresh = () => {
@@ -179,6 +176,9 @@ export default function (pi: ExtensionAPI) {
 				},
 			};
 		});
+
+		// pi runs session_start handlers one after another, so fill the rev in after mounting.
+		void refresh(ctx.cwd);
 	});
 
 	pi.on("turn_end", async (_event, ctx) => {

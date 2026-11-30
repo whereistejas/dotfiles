@@ -11,7 +11,8 @@ pi loads `index.ts` through `jiti`, so there is no build step. After an edit, ru
 
 ## Tests
 
-Run `node --test repo-watch.test.ts`. Revision watcher selection lives in `repo-watch.ts`, which loads without pi runtime dependencies. In jj repositories, watch only jj operation heads, never Git refs: even revision queries can rewrite Git refs and trigger a refresh loop.
+Run `node --test`. `index.test.ts` uses a Node module hook to stub `pi-tui` and
+`child_process`. Revision watcher selection lives in `repo-watch.ts`, which loads without pi runtime dependencies. In jj repositories, watch only jj operation heads, never Git refs: even revision queries can rewrite Git refs and trigger a refresh loop.
 
 ## pi runtime
 
