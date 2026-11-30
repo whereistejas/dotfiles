@@ -2,6 +2,7 @@
 //! tracks tens of actors and hundreds of messages, so that stays cheap, and no change can be half
 //! saved.
 
+use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::path::Path;
 use std::time::SystemTime;
@@ -163,6 +164,7 @@ struct EnvelopeRow {
     to: ActorId,
     body: Body,
     at: SystemTime,
+    names: BTreeMap<ActorId, Name>,
 }
 
 impl EnvelopeRow {
@@ -173,8 +175,9 @@ impl EnvelopeRow {
             to,
             body,
             at,
+            names,
         } = self;
-        Envelope::stored(id, from, to, body, at)
+        Envelope::stored(id, from, to, body, at, names)
     }
 }
 
@@ -205,5 +208,27 @@ mod tests {
 
         fs::remove_dir_all(&dir).expect("the temp folder is removable");
         assert_eq!(loaded, Ok(every_kind()));
+    }
+
+    #[test]
+    fn a_message_saved_before_envelopes_named_actors_loads_naming_none() {
+        let store = SqliteStore::in_memory().expect("an in-memory database opens");
+        let envelope = r#"{"id":"m1","from":"user","to":"00000000-0000-0000-0000-000000000002","body":{"input":{"text":"hi","when_busy":"steer"}},"at":{"secs_since_epoch":0,"nanos_since_epoch":0}}"#;
+        store
+            .connection
+            .execute(
+                "INSERT INTO messages (envelope, delivery) VALUES (?1, ?2)",
+                (envelope, r#""queued""#),
+            )
+            .expect("the row goes in");
+
+        let loaded = store.load().expect("the old row loads");
+
+        let names: Vec<_> = loaded
+            .messages()
+            .iter()
+            .map(|tracked| tracked.envelope.names().len())
+            .collect();
+        assert_eq!(names, [0]);
     }
 }

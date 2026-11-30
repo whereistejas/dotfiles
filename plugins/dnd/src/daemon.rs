@@ -780,7 +780,7 @@ impl From<HostError> for Refusal {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::mem;
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
@@ -796,7 +796,7 @@ pub(crate) mod tests {
     };
     use crate::host::process::{Pid, Snapshot};
     use crate::host::{Host, HostError, Launch};
-    use crate::message::{Body, MessageId, Notice, Outcome, Outgoing, WhenBusy};
+    use crate::message::{Body, Envelope, MessageId, Notice, Outcome, Outgoing, WhenBusy};
     use crate::wire::{DaemonLine, Hello, Response};
 
     use super::{Daemon, Refusal};
@@ -850,11 +850,18 @@ pub(crate) mod tests {
         }
 
         fn bodies_to(&self, to: &ActorId) -> Vec<Body> {
+            self.envelopes_to(to)
+                .into_iter()
+                .map(|envelope| envelope.body().clone())
+                .collect()
+        }
+
+        fn envelopes_to(&self, to: &ActorId) -> Vec<Envelope> {
             self.calls
                 .iter()
                 .filter_map(|call| match call {
                     Call::Push(id, DaemonLine::Deliver(envelope)) if id == to => {
-                        Some(envelope.body().clone())
+                        Some(envelope.clone())
                     }
                     Call::AddWorkspace(_)
                     | Call::RemoveWorkspace(_)
@@ -1575,6 +1582,44 @@ pub(crate) mod tests {
                 re: MessageId::new("consumed"),
                 outcome: answered("the plan")
             }]
+        );
+    }
+
+    #[test]
+    fn a_delivery_names_the_actors_it_mentions() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        let peer = orc_peer(&mut daemon);
+
+        daemon
+            .from_actor(
+                &peer,
+                ActorCommand::Send {
+                    to: Target::Id(goblin),
+                    message: outgoing("ask", "what's left?"),
+                },
+            )
+            .expect("the send succeeds");
+        daemon.exited(&goblin, exit());
+
+        let names = |to: &ActorId| -> Vec<BTreeMap<ActorId, Name>> {
+            daemon
+                .host()
+                .envelopes_to(to)
+                .iter()
+                .map(|envelope| envelope.names().clone())
+                .collect()
+        };
+        assert_eq!(
+            (names(&goblin), names(&orc)),
+            (
+                vec![
+                    BTreeMap::from([(orc, name("orc-1"))]),
+                    BTreeMap::from([(peer, name("orc-99"))]),
+                ],
+                vec![BTreeMap::from([(goblin, name("goblin"))])],
+            )
         );
     }
 

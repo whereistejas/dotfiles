@@ -145,7 +145,8 @@ pub(crate) mod tests {
             Author::Actor(id(4)),
             &goblin,
             at(2),
-        );
+        )
+        .named(|_| Some("dead".parse().expect("no whitespace")));
         let reply = request
             .reply_to(MessageId::new("reply"), answered(), at(3))
             .expect("a request gets a reply");

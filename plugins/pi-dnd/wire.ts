@@ -97,6 +97,8 @@ export interface Envelope {
 	body: Body;
 	/** serde's form of a `SystemTime`. */
 	at: { secs_since_epoch: number; nanos_since_epoch: number };
+	/** The names of the actors it mentions, as they were when it was sent. An older daemon doesn't send them. */
+	names?: Record<ActorId, string>;
 }
 
 export type Body =

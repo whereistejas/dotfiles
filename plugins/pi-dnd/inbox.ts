@@ -39,7 +39,6 @@ const TAGGED = new RegExp(`^<(${REPORT_TAG}|${NOTICE_TAG}|${MESSAGE_TAG})\\b[^>]
 export class Inbox {
 	private readonly pi: InboxPi;
 	private readonly send: (line: PiLine) => void;
-	private readonly nameOf: (actor: ActorId) => string | undefined;
 	/** Every message pi took, since the daemon delivers one again until it hears it was accepted. */
 	private readonly taken = new Set<MessageId>();
 	/** Messages handed to pi that haven't reached the conversation. */
@@ -47,10 +46,9 @@ export class Inbox {
 	/** Deliveries waiting for a compaction to end, or undefined while pi takes messages. */
 	private held: Envelope[] | undefined;
 
-	constructor(pi: InboxPi, send: (line: PiLine) => void, nameOf: (actor: ActorId) => string | undefined) {
+	constructor(pi: InboxPi, send: (line: PiLine) => void) {
 		this.pi = pi;
 		this.send = send;
-		this.nameOf = nameOf;
 	}
 
 	deliver(envelope: Envelope): void {
@@ -87,7 +85,7 @@ export class Inbox {
 
 	private handOver(envelope: Envelope) {
 		const { id, body } = envelope;
-		const message = { ...render(envelope, this.nameOf), display: true as const };
+		const message = { ...render(envelope), display: true as const };
 		if ("notice" in body) {
 			this.pi.sendMessage({ customType: NOTICE_TYPE, ...message }, { triggerTurn: false });
 			this.accept(id);
@@ -109,9 +107,9 @@ export function untagged(content: string): string {
 }
 
 /** The text the model reads for a delivery, and what the transcript shows it by. */
-function render({ id, from, body }: Envelope, nameOf: (actor: ActorId) => string | undefined): { content: string; details: Delivered } {
+function render({ id, from, body }: Envelope): { content: string; details: Delivered } {
 	const sender = typeof from === "string" ? from : from.actor;
-	const named = (actor: ActorId) => nameOf(actor) ?? actor;
+	const named = (actor: ActorId) => actor;
 	const name = typeof from === "string" ? from : named(from.actor);
 
 	if ("input" in body) return { content: body.input.text, details: { id, kind: "input", name } };

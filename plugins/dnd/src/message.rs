@@ -11,13 +11,17 @@
 //!   has nobody to tell.
 //! - [`Envelope::notice`] tells an actor it was freed or adopted.
 //!
+//! An envelope also carries the names of the actors it mentions, which the daemon adds with
+//! [`Envelope::named`] as it sends it, so a recipient shows who it's from without asking.
+//!
 //! [`Tracked`] pairs an envelope with its [`Delivery`] state.
 
+use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::actor::{Actor, ActorId, Author, Exit, SessionFile};
+use crate::actor::{Actor, ActorId, Author, Exit, Name, SessionFile};
 
 /// Chosen by the sender. Sending the same id twice returns the first message, so a client may
 /// retry after a crash.
@@ -74,6 +78,9 @@ pub struct Envelope {
     to: ActorId,
     body: Body,
     at: SystemTime,
+    /// The names of the actors it mentions, as they were when it was sent: its sender, a down's
+    /// actor, an adopter.
+    names: BTreeMap<ActorId, Name>,
 }
 
 impl Envelope {
@@ -96,6 +103,7 @@ impl Envelope {
             to: *to.id(),
             body,
             at,
+            names: BTreeMap::new(),
         }
     }
 
@@ -124,6 +132,7 @@ impl Envelope {
             to,
             body,
             at,
+            names: BTreeMap::new(),
         })
     }
 
@@ -136,6 +145,7 @@ impl Envelope {
             to: parent,
             body: Body::Report(outcome),
             at,
+            names: BTreeMap::new(),
         })
     }
 
@@ -152,6 +162,7 @@ impl Envelope {
             to: parent,
             body,
             at,
+            names: BTreeMap::new(),
         })
     }
 
@@ -162,7 +173,13 @@ impl Envelope {
             to: *to.id(),
             body: Body::Notice(notice),
             at,
+            names: BTreeMap::new(),
         }
+    }
+
+    /// The envelope naming each actor it mentions that `name_of` knows.
+    pub fn named(self, name_of: impl Fn(&ActorId) -> Option<Name>) -> Self {
+        todo!("{:?}", name_of(&self.to))
     }
 
     /// An envelope as a [`Store`](crate::store::Store) saved it, after one of the constructors
@@ -173,6 +190,7 @@ impl Envelope {
         to: ActorId,
         body: Body,
         at: SystemTime,
+        names: BTreeMap<ActorId, Name>,
     ) -> Self {
         Self {
             id,
@@ -180,6 +198,7 @@ impl Envelope {
             to,
             body,
             at,
+            names,
         }
     }
 
@@ -201,6 +220,10 @@ impl Envelope {
 
     pub fn body(&self) -> &Body {
         &self.body
+    }
+
+    pub fn names(&self) -> &BTreeMap<ActorId, Name> {
+        &self.names
     }
 }
 
@@ -272,12 +295,13 @@ pub enum Delivery {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::time::SystemTime;
 
     use crate::actor::tests::{actor, goblin_of, id};
-    use crate::actor::{Author, Supervision};
+    use crate::actor::{ActorId, Author, Exit, Name, Supervision};
 
-    use super::{Body, Envelope, MessageId, Outcome, Outgoing, WhenBusy};
+    use super::{Body, Envelope, MessageId, Notice, Outcome, Outgoing, WhenBusy};
 
     fn outgoing() -> Outgoing {
         Outgoing {
@@ -347,6 +371,68 @@ mod tests {
                 SystemTime::UNIX_EPOCH,
             );
             assert_eq!((from.id(), report.is_some()), (from.id(), reported));
+        }
+    }
+
+    #[test]
+    fn an_envelope_names_the_actors_it_mentions_that_are_known() {
+        let goblin = goblin_of(1);
+        let name_of = |actor: &ActorId| -> Option<Name> {
+            (*actor != id(9)).then(|| {
+                format!("name-{actor}")
+                    .parse()
+                    .expect("an id has no whitespace")
+            })
+        };
+        let named = |actor: &ActorId| (*actor, name_of(actor).expect("a known actor"));
+        let at = SystemTime::UNIX_EPOCH;
+        let exit = Exit {
+            code: Some(1),
+            tail: Vec::new(),
+        };
+
+        let cases = [
+            (
+                "input from the user",
+                Envelope::address(outgoing(), Author::User, &goblin, at),
+                BTreeMap::new(),
+            ),
+            (
+                "a request",
+                Envelope::address(outgoing(), Author::Actor(id(3)), &goblin, at),
+                BTreeMap::from([named(&id(3))]),
+            ),
+            (
+                "a request from an actor nobody knows",
+                Envelope::address(outgoing(), Author::Actor(id(9)), &goblin, at),
+                BTreeMap::new(),
+            ),
+            (
+                "a report",
+                Envelope::report(MessageId::new("r1"), &goblin, cancelled(), at)
+                    .expect("a goblin reports"),
+                BTreeMap::from([named(&id(2))]),
+            ),
+            (
+                "a down",
+                Envelope::down(MessageId::new("d1"), &goblin, exit, at)
+                    .expect("a goblin sends down"),
+                BTreeMap::from([named(&id(2))]),
+            ),
+            (
+                "an adoption",
+                Envelope::notice(
+                    MessageId::new("n1"),
+                    &goblin,
+                    Notice::Adopted { by: id(1) },
+                    at,
+                ),
+                BTreeMap::from([named(&id(1))]),
+            ),
+        ];
+
+        for (case, envelope, expected) in cases {
+            assert_eq!((case, envelope.named(name_of).names()), (case, &expected));
         }
     }
 }

@@ -7,10 +7,7 @@ import type { Body, Envelope, PiLine, Sender } from "./wire.ts";
 const ORC = "01a20d51-6ee6-715e-835b-c0883aedcaee";
 const GOBLIN = "01a20d51-6ee6-715e-835b-c0883aedcaef";
 const STRANGER = "01a20d51-6ee6-715e-835b-c0883aedcaf0";
-const NAMES = new Map([
-	[ORC, "orc"],
-	[GOBLIN, "scout"],
-]);
+const NAMES = { [ORC]: "orc", [GOBLIN]: "scout" };
 
 type Call = { customType: string; content: string; details: Delivered; turn: string };
 
@@ -25,10 +22,17 @@ function fake(busy = false) {
 		},
 		isIdle: () => !busy,
 	};
-	return { calls, sent, inbox: new Inbox(pi, (line) => sent.push(line), (actor) => NAMES.get(actor)) };
+	return { calls, sent, inbox: new Inbox(pi, (line) => sent.push(line)) };
 }
 
-const envelope = (id: string, body: Body, from: Sender = { actor: ORC }): Envelope => ({ id, from, to: GOBLIN, body, at: { secs_since_epoch: 0, nanos_since_epoch: 0 } });
+const envelope = (id: string, body: Body, from: Sender = { actor: ORC }): Envelope => ({
+	id,
+	from,
+	to: GOBLIN,
+	body,
+	at: { secs_since_epoch: 0, nanos_since_epoch: 0 },
+	names: NAMES,
+});
 
 const answered = { answered: { text: "All green", transcript: "/s/goblin.jsonl" } };
 
@@ -68,23 +72,24 @@ test("input reads as the sender wrote it, and what other actors send is tagged a
 	}
 });
 
-test("the transcript shows a message by its kind, who it's from by name, and how it ended", () => {
-	const cases: [string, Body, Sender, Omit<Delivered, "id">][] = [
+test("the transcript shows a message by its kind, who it's from by the name its envelope gives, and how it ended", () => {
+	const cases: [string, Body, Sender, Omit<Delivered, "id">, Record<string, string>?][] = [
 		["input from the user", { input: { text: "skip the tests", when_busy: "steer" } }, "user", { kind: "input", name: "user" }],
 		["input from the Orc", { input: { text: "skip the tests", when_busy: "steer" } }, { actor: ORC }, { kind: "input", name: "orc" }],
 		["request", { request: { text: "what's left?", when_busy: "steer" } }, { actor: GOBLIN }, { kind: "request", name: "scout" }],
 		["reply", { reply: { re: "m0", outcome: answered } }, { actor: GOBLIN }, { kind: "reply", name: "scout", state: "answered" }],
 		["report", { report: answered }, { actor: GOBLIN }, { kind: "report", name: "scout", state: "answered" }],
 		["cancelled report", { report: { cancelled: { partial: null } } }, { actor: GOBLIN }, { kind: "report", name: "scout", state: "cancelled" }],
-		["report from an actor list hasn't named", { report: answered }, { actor: STRANGER }, { kind: "report", name: STRANGER, state: "answered" }],
+		["report from an actor its envelope doesn't name", { report: answered }, { actor: STRANGER }, { kind: "report", name: STRANGER, state: "answered" }],
+		["report from an older daemon, which names nobody", { report: answered }, { actor: GOBLIN }, { kind: "report", name: GOBLIN, state: "answered" }, undefined],
 		["down", { down: { actor: GOBLIN, exit: { code: 1, tail: [] } } }, "daemon", { kind: "down", name: "scout", state: "exit 1" }],
 		["killed", { down: { actor: GOBLIN, exit: { code: null, tail: [] } } }, "daemon", { kind: "down", name: "scout", state: "killed" }],
 		["notice", { notice: "freed" }, "daemon", { kind: "notice", name: "daemon" }],
 	];
 
-	for (const [name, body, from, expected] of cases) {
+	for (const [name, body, from, expected, ...names] of cases) {
 		const { calls, inbox } = fake();
-		inbox.deliver(envelope("m1", body, from));
+		inbox.deliver({ ...envelope("m1", body, from), names: names.length > 0 ? names[0] : NAMES });
 		assert.deepEqual([name, calls[0].details], [name, { id: "m1", ...expected }]);
 	}
 });
