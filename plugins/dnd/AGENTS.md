@@ -3,10 +3,20 @@
 The orchestrator for pi actors: each actor is a pi session, the pane its terminal runs in (a Rex
 block or an nvim server, through a terminal adapter), and optionally a jj workspace it owns. A daemon owns the registry of actors and routes the messages
 between them. The `dnd` binary is only the daemon: pi, through the `dnd` extension, and
-servery.nvim are its clients, and talk to it over its socket. Today the crate holds the types and
-the daemon core (`Daemon`), tested against a fake `Host`, and the `Store` port with its SQLite
-adapter, the `Terminals` port with its Rex adapter, and `LocalHost`, the real `Host`; the socket
-loop and the binary are still to come.
+servery.nvim are its clients, and talk to it over its socket. The crate holds the types, the
+daemon core (`Daemon`), tested against a fake `Host`, the `Store` port with its SQLite adapter,
+the `Terminals` port with its Rex adapter, `LocalHost`, the real `Host`, and the socket server
+(`server.rs`) that `src/main.rs` runs.
+
+## Running it
+
+`cargo run --release` from this folder starts the daemon in the foreground; it logs to stderr.
+
+- The socket is `$DND_SOCKET`, else `~/.local/state/dnd/dnd.sock`, and the database is `dnd.db`
+  beside it. A second daemon on the same socket exits with "dnd is already running"; a stale
+  socket file that nothing answers on is removed.
+- Sessions live in `~/.pi/agent/sessions`. Rex is `$DND_REX`, else `rex` on `PATH`. A new Rust
+  workspace runs `agent-workspace`'s warm-up build.
 
 The shared rules (tests first, code hygiene, commits) are in `../CLAUDE.md`, and the Rust rules in
 the global `AGENTS.md`. This file adds what is specific to dnd.
@@ -25,6 +35,8 @@ its end.
   emulator, a database) is a new adapter, not a change to `Daemon`. Every `Store` adapter runs
   the contract tests in `store.rs`: add it to `adapters()` there. A `Terminals` adapter tests its
   pure parts (the arguments it builds, the output it parses), not the program it drives.
+- `Server` handles events, not sockets: its tests feed it `Event`s with a fake `Peer` per
+  connection, against `FakeHost` and `SqliteStore::in_memory()`. Only `serve` touches a socket.
 - `LocalHost`'s parts test against the real thing in a throwaway folder (`Scratch` in `host.rs`,
   removed on drop): jj repos made with `jj git init`, session files written by hand. Their
   warm-up build is injected (`sleep 60`, `false`), never a real cargo build.

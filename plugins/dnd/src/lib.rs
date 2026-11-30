@@ -11,6 +11,7 @@
 //!   [`host::local::LocalHost`], the one the binary runs with.
 //! - [`store`]: the port, and its adapters, that keep the daemon's state across restarts.
 //! - [`terminal`]: the port, and its adapters, that run actors' pis in terminals.
+//! - [`server`]: the socket the binary serves, its connections and the lines on them.
 //!
 //! ```text
 //!  servery.nvim ─┐                       ┌─ pi (Orc) ── pane ── folder

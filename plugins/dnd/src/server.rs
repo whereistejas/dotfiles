@@ -193,29 +193,35 @@ impl Peer for UnixStream {
 /// How long a write to a client may block the daemon thread before it gives up on the line.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Accepts connections until the listener fails, handling every event on this thread.
-pub fn serve<H: Host, S: Store>(
-    listener: UnixListener,
-    mut server: Server<H, S, UnixStream>,
-) -> io::Result<()> {
+/// Accepts connections and handles every event on this thread, for as long as the daemon runs.
+pub fn serve<H: Host, S: Store>(listener: UnixListener, mut server: Server<H, S, UnixStream>) {
     let (events, received) = mpsc::channel();
-    let accepting = thread::spawn(move || accept(&listener, &events));
+    thread::spawn(move || accept(&listener, &events));
 
     for event in received {
         server.handle(event);
     }
-    accepting.join().expect("the accepting thread doesn't panic")
 }
 
 /// Hands each new connection to the daemon thread, then reads its lines on a thread of its own.
-fn accept(listener: &UnixListener, events: &Sender<Event<UnixStream>>) -> io::Result<()> {
+/// A connection that fails before it's handed over is dropped, and the daemon goes on.
+fn accept(listener: &UnixListener, events: &Sender<Event<UnixStream>>) {
     for (n, stream) in (0..).zip(listener.incoming()) {
-        let stream = stream?;
         let id = ConnectionId(n);
-        stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-        let reader = stream.try_clone()?;
+        let opened = stream.and_then(|stream| {
+            stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+            let reader = stream.try_clone()?;
+            Ok((stream, reader))
+        });
+        let (stream, reader) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                eprintln!("dnd: connection {n} dropped: {error}");
+                continue;
+            }
+        };
         if events.send(Event::Opened(id, stream)).is_err() {
-            return Ok(());
+            return;
         }
 
         let events = events.clone();
@@ -229,7 +235,6 @@ fn accept(listener: &UnixListener, events: &Sender<Event<UnixStream>>) -> io::Re
             let _ = events.send(Event::Closed(id));
         });
     }
-    Ok(())
 }
 
 #[cfg(test)]
