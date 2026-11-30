@@ -144,7 +144,7 @@ export default function (pi: ExtensionAPI) {
 		name: TOOL_NAME,
 		label: "dnd",
 		description: `Command other pi sessions (actors) through the dnd daemon. This session is the Orc of the goblins it spawns or adopts: they report here at the end of every run. Name an actor by its name or id (from list).
-- spawn: needs name and task. By default the goblin starts from a fork of this conversation, so the task can be short; fresh: true starts it with no conversation, so the task must be a complete brief. write: true gives it its own new jj workspace; otherwise it works in this folder. model: "provider/id[:thinking]" (default: this session's). Caps, which only narrow down the tree: force_push lets it rewrite remote branches, subagents lets it spawn and adopt, tools lists the only tools it may call. Every goblin may commit, push and write MRs, and write only inside jj working copies and temporary folders.
+- spawn: needs name and task. By default the goblin starts from a fork of this conversation, so the task can be short; fresh: true starts it with no conversation, so the task must be a complete brief. write: true gives it its own new jj workspace; otherwise it works in this folder. model: "provider/id[:thinking]" (default: this session's). Caps, which only narrow down the tree: force_push lets it rewrite remote branches, subagents lets it spawn and adopt, tools lists the only tools it may call, by the exact names pi has (lowercase, e.g. read, bash); an unknown name fails the call. Every goblin may commit, push and write MRs, and write only inside jj working copies and temporary folders.
 - adopt: makes a running actor (target) a goblin of this session, under the caps given.
 - free: cuts a goblin (target) loose: it answers to nobody and runs under no policy.
 - send: delivers message to target. To your own goblin it's an instruction; to anyone else it's a request, answered when its run ends. when_busy: steer (default) lands after its current tool call, queue waits for its run to end.
@@ -171,7 +171,7 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 			model: Type.Optional(Type.String({ description: "spawn: provider/id[:thinking]" })),
 			force_push: Type.Optional(Type.Boolean({ description: "spawn, adopt: let it rewrite remote branches" })),
 			subagents: Type.Optional(Type.Boolean({ description: "spawn, adopt: let it spawn and adopt" })),
-			tools: Type.Optional(Type.Array(Type.String(), { description: "spawn, adopt: the only tools it may call" })),
+			tools: Type.Optional(Type.Array(Type.String(), { description: "spawn, adopt: the only tools it may call, by exact name as pi has them (e.g. read, bash)" })),
 			cwd: Type.Optional(Type.String({ description: "list: only actors whose folder, or whose workspace's source repo, is this folder or under it" })),
 			status: Type.Optional(StringEnum(LIST_STATUSES, { description: "list: only actors that are live (not dead), running, idle or dead (exited or closed)" })),
 			under: Type.Optional(Type.String({ description: "list: only this actor (name or id) and its goblins, all the way down" })),
@@ -180,7 +180,7 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 			if (!connection) throw new Error(OFF_DND);
 			const command = toCommand(
 				{ ...params, model: params.model ?? modelOf(ctx) },
-				{ cwd: ctx.cwd, fork: () => fork(ctx), messageId: randomUUID },
+				{ cwd: ctx.cwd, tools: pi.getAllTools().map((tool) => tool.name), fork: () => fork(ctx), messageId: randomUUID },
 			);
 			const response = await connection.command(command);
 			if (REGROUPS.has(params.action)) showGoblins();

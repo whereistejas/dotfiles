@@ -27,6 +27,8 @@ export interface DndParams {
 /** What a tool call needs from the session it runs in. */
 export interface Here {
 	cwd: string;
+	/** The names of every tool pi has, which a `tools` cap must pick from. */
+	tools: string[];
 	/** Writes a fork of this session for a goblin and returns its file. */
 	fork: () => string;
 	messageId: () => string;
@@ -45,12 +47,13 @@ export function toCommand(params: DndParams, here: Here): ActorCommand {
 		case "spawn": {
 			const name = need("name");
 			const task = outgoing(need("task"));
+			const granted = caps(params, here.tools);
 			const context = params.fresh ? "fresh" : { fork: here.fork() };
 			const folder = params.write ? { new_workspace: { from: here.cwd } } : { borrow: here.cwd };
-			return { spawn: { name, context, folder, ...(params.model ? { model: params.model } : {}), task, caps: caps(params) } };
+			return { spawn: { name, context, folder, ...(params.model ? { model: params.model } : {}), task, caps: granted } };
 		}
 		case "adopt":
-			return { adopt: { actor: need("target"), caps: caps(params) } };
+			return { adopt: { actor: need("target"), caps: caps(params, here.tools) } };
 		case "send": {
 			const to = need("target");
 			return { send: { to, message: outgoing(need("message")) } };
@@ -76,12 +79,21 @@ export function listFilter({ cwd, name, status, under }: ListFilter, here: strin
 	return Object.fromEntries(Object.entries(filter).filter(([, value]) => value !== undefined)) as ListFilter;
 }
 
-function caps(params: DndParams): Caps {
+/** The caps given. The cap check compares tool names exactly, so a name pi doesn't have, which would leave the goblin refused every call, fails here, with the name it likely meant. */
+function caps(params: DndParams, known: string[]): Caps {
+	const unknown = (params.tools ?? []).filter((tool) => !known.includes(tool));
+	if (unknown.length > 0) throw new Error(unknown.map((tool) => unknownTool(tool, known)).join("\n"));
+
 	return {
 		force_push: params.force_push ?? false,
 		subagents: params.subagents ?? false,
 		tools: params.tools ? { only: params.tools } : "all",
 	};
+}
+
+function unknownTool(tool: string, known: string[]): string {
+	const close = known.find((name) => name.toLowerCase() === tool.toLowerCase());
+	return close ? `unknown tool \`${tool}\`; did you mean \`${close}\`?` : `unknown tool \`${tool}\`. Known tools: ${known.join(", ")}`;
 }
 
 /** The daemon's answer as the tool's result. A refusal fails the call. */

@@ -139,7 +139,12 @@ One action per call, each an `ActorCommand` on the wire; the tool returns the da
 | `free`, `resume`, `peek`, `close` | `target` |                                                   |
 | `list`   |                  | the filters given, all ANDed: `cwd`, `name`, `status`, `under`         |
 
-The caps default to none (`tools: all`); `model` defaults to this session's model and
+The caps default to none (`tools: all`). A `tools` cap is checked against pi's own tool names
+(`pi.getAllTools()`) before anything is forked or sent: a name pi doesn't have fails the call
+with "unknown tool `Read`; did you mean `read`?", naming the case-insensitive match if there
+is one and otherwise listing the known tools. The policy's own check stays exact, so a name
+that slipped through would have the goblin refused every call. `/dnd` sets no caps and needs
+no such check. `model` defaults to this session's model and
 thinking level. A fork is written by the extension: the active path up to now, without the
 `dnd` calls, notices, `/dnd` forests, or tool calls left without a result, and without
 signed thinking. It keeps every other delivery, as it keeps the user's messages.
