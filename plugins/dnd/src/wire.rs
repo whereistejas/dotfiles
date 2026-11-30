@@ -19,7 +19,9 @@
 
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{DeserializeOwned, Error};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::actor::{Actor, ActorId, Name, Pane, SessionFile, Supervision};
 use crate::command::{ActorCommand, UserCommand};
@@ -30,7 +32,7 @@ use crate::message::{Envelope, MessageId, Outcome};
 #[serde(rename_all = "snake_case")]
 pub enum Opening {
     Pi(Hello),
-    Command(UserCommand),
+    Command(#[serde(deserialize_with = "command")] UserCommand),
 }
 
 /// Who a pi is. A pi that `dnd` didn't start registers as a free actor in a borrowed folder.
@@ -57,7 +59,17 @@ pub enum PiLine {
     Accepted(MessageId),
     Consumed(MessageId),
     Settled(Outcome),
-    Command(ActorCommand),
+    Command(#[serde(deserialize_with = "command")] ActorCommand),
+}
+
+/// A command, with the bare `"list"` an extension older than `list`'s filters sends taken as
+/// `list` with none.
+fn command<'de, D: Deserializer<'de>, C: DeserializeOwned>(deserializer: D) -> Result<C, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value == "list" {
+        todo!("take it as list with no filters")
+    }
+    C::deserialize(value).map_err(D::Error::custom)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

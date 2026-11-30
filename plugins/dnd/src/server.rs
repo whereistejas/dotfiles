@@ -362,9 +362,22 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_list_from_an_extension_older_than_its_filters_lists_every_actor() {
+        let mut server = server();
+        let orc = pi(&mut server, 1, 1, "orc");
+
+        say(&mut server, 1, json!({"command": "list"}));
+
+        let response = orc.lines().last().cloned().expect("the pi got a response");
+        assert_eq!(response["response"]["actors"][0]["name"], json!("orc"));
+        assert!(!orc.closed());
+    }
+
+    #[test]
     fn a_user_command_gets_one_response_then_its_connection_closes() {
         let cases = [
             (json!({"command": {"list": {}}}), json!({"actors": []})),
+            (json!({"command": "list"}), json!({"actors": []})),
             (
                 json!({"command": {"close": "nobody"}}),
                 json!({"refused": "no actor is named \"nobody\""}),
