@@ -69,7 +69,7 @@
       "src": "https://github.com/MunifTanjim/nui.nvim"
     },
     "nvim-lspconfig": {
-      "rev": "4648fd8ba5c678d7e2db75ae44ffac269bb589d8",
+      "rev": "f3734e9e8c25ca94196296d53d3bc861057a1582",
       "src": "https://github.com/neovim/nvim-lspconfig"
     },
     "nvim-treesitter": {
@@ -89,7 +89,7 @@
       "src": "https://github.com/MeanderingProgrammer/render-markdown.nvim"
     },
     "servery.nvim": {
-      "rev": "226660bcd30ce9abbf0b2c4ffb94731b2704cc3c",
+      "rev": "953155891ce92256a1ff2f99c81f68091d8f2b7e",
       "src": "https://github.com/whereistejas/servery.nvim"
     },
     "snacks.nvim": {
