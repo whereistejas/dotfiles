@@ -20,6 +20,9 @@ Node.
 
 - `connection.test.ts` runs `connection.ts` against `fake-daemon.ts` on a temporary socket.
 - `inbox.test.ts` and `tool.test.ts` use fakes of the pi API and of the session.
+- `golem.ts` is the golem's own side as pure functions (its timeout, its locked model); `index.ts`
+  wires them to pi's `agent_start`, `model_select` and `setActiveTools`, which no test drives.
+  `policy.ts` holds a golem's read-only policy.
 - What a fork keeps is in `forked.ts`, so `forked.test.ts` tests it on entries made by hand;
   `fork.ts` only reads and writes the session files.
 - `policy.test.ts` makes throwaway jj repos and injects the runner, so it never calls

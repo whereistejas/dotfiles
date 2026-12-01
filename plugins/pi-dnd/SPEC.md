@@ -58,6 +58,7 @@ every connect while pi isn't idle.
 | `request` | `<session-message from="<id>" kind="request">`                  | yes           |
 | `reply`   | `<session-message from="<id>" kind="reply">`, with the transcript | yes         |
 | `report`  | `<goblin-report from="<id>" state="answered\|cancelled">`       | yes           |
+| `tick`    | a `dnd-tick` entry, never sent to the model; see [Golems](#golems) | no          |
 | `down`    | `<goblin-notice actor="<id>">` with the exit code and last output | yes         |
 | `notice`  | `<goblin-notice>` (freed, adopted)                              | no            |
 
@@ -86,6 +87,10 @@ pi acknowledges each delivery, and only once pi has it:
    starts no turn and is never consumed.
 3. `settled(outcome)` on every `agent_settled`, whatever started the run. The daemon
    reports it to the parent and answers with it the requests the run consumed.
+
+A tick is not a message: it goes in with `appendEntry` as a `dnd-tick` entry (its header, the golem's name and how the
+run ended, over the first lines of what it answered, drawn like any delivery), and is accepted at once. A fork leaves it
+out, like a `/dnd` forest.
 
 A message handed to an idle pi while it compacts would start a run beside the compaction,
 so deliveries wait from `session_before_compact` until `session_compact` or
@@ -122,7 +127,7 @@ while the daemon is away.
 
 Every supervision the daemon tells also goes out on pi's event bus (`pi.events`) as
 `dnd:supervision`, with the line's value, for other extensions: `pi-window-title` leads the
-terminal title with ⚫ while the actor is free and 🔴 while it's supervised. A pi off the
+terminal title with ⚫ while the actor is free, 🔴 while it's supervised and 🟡 for a golem. A pi off the
 socket hears none, so its title has no marker. dnd itself leaves Rex tabs unlabelled, so they
 show that title.
 
@@ -134,7 +139,7 @@ One action per call, each an `ActorCommand` on the wire; the tool returns the da
 | Action   | Needs            | Sends                                                                  |
 |----------|------------------|------------------------------------------------------------------------|
 | `spawn`  | `name`, `task`   | a fork of this session (or `fresh`), in this folder (or a new workspace with `write`), under the caps given |
-| `golem`  | `name`, `task`   | a fresh golem in this folder, with `every`, `timeout`, `until` and `model`; see [Golems](#golems) |
+| `golem`  | `name`, `task`   | a fresh golem in this folder, with `every`, `timeout`, `until` and `model` (this session's when absent, and the call fails if it has none); see [Golems](#golems) |
 | `adopt`  | `target`         | under the caps given                                                   |
 | `send`   | `target`, `message` | with `when_busy`, default `steer`                                   |
 | `free`, `resume`, `peek`, `close` | `target` |                                                   |
@@ -175,20 +180,22 @@ user without telling its maker's model. Any actor may make one, Orc or goblin, w
 | `until`   | `2h`                | how long after it's made the golem is closed                    |
 | `model`   | the maker's model   | `provider/id[:thinking]`, locked for the golem's whole life     |
 
-Durations are a number and a unit, `s`, `m` or `h`. Every one of them always has a value:
-no golem runs without a timeout or a deadline. A golem starts fresh, never from a fork, and
+Durations are a positive whole number (below 2³²) and a unit, `s`, `m` or `h`; the extension checks them before it
+sends, since the daemon drops a connection that sends one it can't read. Every one of them always has a value, the
+daemon's default when the maker gives none: no golem runs without a timeout or a deadline. A golem starts fresh, never from a fork, and
 borrows its maker's folder.
 
 ### Ticks
 
-The daemon keeps each golem's schedule, in its store, so it survives a restart. Its first tick
-is as soon as its pi connects, and then one every `every`. A tick delivers the task as `input`
-from the maker. When the golem is still running, or a tick it was sent is still unconsumed,
-the daemon skips that tick instead of queueing it. A daemon that was down when ticks fell due
-sends one at once, not the ones it missed.
+The daemon keeps each golem's schedule, in its store, with the actor, so it survives a restart. Its first tick
+is the task delivered when it's made, so it goes out as soon as its pi connects, and then one falls due every
+`every` after the last that fell due. A tick delivers the task as `input` from the maker. When the golem is still
+running, or an input from its maker is still unconsumed, the daemon skips that tick instead of queueing it, and the
+next falls due `every` from then. A daemon that was down when ticks fell due sends one at once, not the ones it
+missed. The daemon thread wakes for the next tick or deadline, and sleeps (at most a minute) while no golem lives.
 
-The golem's extension aborts a run that has lasted `timeout` (`ctx.abort()`), counted from
-`agent_start`, whatever started the run, so a prompt the user types in the golem's pane is
+The golem's extension aborts a run that has lasted `timeout` (`ctx.abort()`), counted from the first
+`agent_start` after the last settle, whatever started the run, so a prompt the user types in the golem's pane is
 capped too.
 
 ### What the maker sees
@@ -205,13 +212,18 @@ reads the golem's session; the conversation is all there, since the golem never 
 A golem works under a policy of its own, not under caps, and nothing widens it:
 
 - Read-only: only the tools pi marks `readOnlyHint`, and of the `dnd` tool only `peek` and
-  `list`. The extension sets the active tools to those (`pi.setActiveTools`), and the
-  `tool_call` hook blocks anything else as it does for a goblin.
+  `list`. pi doesn't mark its own read tools (`read`, `grep`, `find`, `ls`, `ffgrep`, `fffind`,
+  `tool_search`), so they count as read-only too; `codemode`, which can reach any tool, doesn't. The
+  extension sets the active tools to those (`pi.setActiveTools`), and the `tool_call` hook blocks
+  anything else as it does for a goblin. The daemon refuses every command of a golem but `peek` and
+  `list` as well.
 - A locked model: on `model_select` to anything but its model, the extension sets it back
   (`pi.setModel`) and says why.
 
 The daemon tells a golem its policy, its model and its timeout in the `supervision` line, as
-a third value beside `free` and `supervised`. `pi-window-title` leads a golem's title with 🟡.
+a third value beside `free` and `supervised`: the golem's whole record, the one `list` shows too (its maker,
+model, prompt, timeout, schedule and deadline), of which the extension reads the model and the timeout.
+`pi-window-title` leads a golem's title with 🟡.
 
 ### Its end
 
@@ -222,7 +234,9 @@ The daemon closes a golem at the first of:
 - its deadline, `until` after it was made
 
 A golem can't be freed, adopted or resumed: make a new one instead. Closed, it stays listed,
-dead, until it's forgotten, like any actor.
+dead, until it's forgotten, like any actor. Its maker is its parent in the tree, so closing the
+maker closes it, and the maker's `close` and the footer reach it as they reach a goblin. A golem
+whose pi dies on its own tells its maker nothing: it just counts as dead.
 
 ## The footer and `/dnd`
 
