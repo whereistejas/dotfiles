@@ -31,6 +31,9 @@ stderr.
 - `list` takes optional filters, all ANDed (`Filter` in `src/command.rs`): `cwd` (an actor's
   folder, or its workspace's source repo, is that folder or under it), `name` (a glob with `*`
   and `?`), `status` (`live`, `running`, `idle`, `dead`) and `under` (an actor's subtree).
+- A golem is the third kind of actor: a read-only pi with a locked model that runs one prompt
+  on a schedule the daemon keeps, until its deadline or its maker's end. Its design is in
+  `../pi-dnd/SPEC.md` under Golems.
 - Rex gives a pane the Rex server's environment, not the daemon's, so a launched pi gets
   `DND_SOCKET` and each variable in `PASSED` (`src/main.rs`) the daemon has, such as
   `NODE_EXTRA_CA_CERTS`. Set them in `~/.config/dnd/env`, or start a foreground daemon from a

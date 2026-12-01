@@ -134,6 +134,7 @@ One action per call, each an `ActorCommand` on the wire; the tool returns the da
 | Action   | Needs            | Sends                                                                  |
 |----------|------------------|------------------------------------------------------------------------|
 | `spawn`  | `name`, `task`   | a fork of this session (or `fresh`), in this folder (or a new workspace with `write`), under the caps given |
+| `golem`  | `name`, `task`   | a fresh golem in this folder, with `every`, `timeout`, `until` and `model`; see [Golems](#golems) |
 | `adopt`  | `target`         | under the caps given                                                   |
 | `send`   | `target`, `message` | with `when_busy`, default `steer`                                   |
 | `free`, `resume`, `peek`, `close` | `target` |                                                   |
@@ -156,19 +157,86 @@ session's folder); `name`, a glob over names where `*` matches any run of charac
 any one; `status`, `live` (not dead), `running`, `idle` or `dead` (exited or closed); and
 `under`, an actor and its goblins, all the way down, by name or id. Blank ones are dropped.
 
+## Golems
+
+A golem is the third kind of actor, beside Orcs and goblins: a pi that runs one standing
+prompt on a schedule, in one continuing conversation, and shows each answer to its maker's
+user without telling its maker's model. Any actor may make one, Orc or goblin, with the
+`dnd` tool's `golem` action; it needs no cap. A golem makes nothing itself.
+
+### What the maker sets
+
+| Field     | Default             | Meaning                                                         |
+|-----------|---------------------|-----------------------------------------------------------------|
+| `name`    | required            | as for a goblin                                                 |
+| `task`    | required            | the standing prompt, delivered on every tick                    |
+| `every`   | `5m`                | how often it ticks                                              |
+| `timeout` | `30s`               | how long one tick may run before it's aborted                   |
+| `until`   | `2h`                | how long after it's made the golem is closed                    |
+| `model`   | the maker's model   | `provider/id[:thinking]`, locked for the golem's whole life     |
+
+Durations are a number and a unit, `s`, `m` or `h`. Every one of them always has a value:
+no golem runs without a timeout or a deadline. A golem starts fresh, never from a fork, and
+borrows its maker's folder.
+
+### Ticks
+
+The daemon keeps each golem's schedule, in its store, so it survives a restart. Its first tick
+is as soon as its pi connects, and then one every `every`. A tick delivers the task as `input`
+from the maker. When the golem is still running, or a tick it was sent is still unconsumed,
+the daemon skips that tick instead of queueing it. A daemon that was down when ticks fell due
+sends one at once, not the ones it missed.
+
+The golem's extension aborts a run that has lasted `timeout` (`ctx.abort()`), counted from
+`agent_start`, whatever started the run, so a prompt the user types in the golem's pane is
+capped too.
+
+### What the maker sees
+
+Every settle of a golem goes to its maker as a `tick` delivery, with the run's outcome:
+`answered`, or `cancelled` with what it answered before a timeout or an abort. The maker's
+extension draws it as a `dnd-tick` entry (`appendEntry`), headed with the golem's name and how
+the run ended, and never sends it to the model: it starts no turn and is accepted as soon as
+it's appended, and never consumed. A maker that wants the result reads it with `peek`, or
+reads the golem's session; the conversation is all there, since the golem never starts over.
+
+### Policy
+
+A golem works under a policy of its own, not under caps, and nothing widens it:
+
+- Read-only: only the tools pi marks `readOnlyHint`, and of the `dnd` tool only `peek` and
+  `list`. The extension sets the active tools to those (`pi.setActiveTools`), and the
+  `tool_call` hook blocks anything else as it does for a goblin.
+- A locked model: on `model_select` to anything but its model, the extension sets it back
+  (`pi.setModel`) and says why.
+
+The daemon tells a golem its policy, its model and its timeout in the `supervision` line, as
+a third value beside `free` and `supervised`. `pi-window-title` leads a golem's title with 🟡.
+
+### Its end
+
+The daemon closes a golem at the first of:
+
+- its maker closing it with `close`
+- its maker dying or being closed
+- its deadline, `until` after it was made
+
+A golem can't be freed, adopted or resumed: make a new one instead. Closed, it stays listed,
+dead, until it's forgotten, like any actor.
+
 ## The footer and `/dnd`
 
 On dnd, the footer shows this actor's live goblins (its direct children that aren't dead) as
-`🔴 <count>`, under the status key `dnd`, and nothing while it has none or the daemon is
-away. The extension asks `list` again on every connect, after its own `spawn`, `close`,
-`free` and `adopt`, when a goblin's report or down arrives, and every 10 s for changes made
-elsewhere.
+`🔴 <count>` and its live golems, counted apart, as `🟡 <count>`, under the status key `dnd`.
+Each count is left out while it's zero, and both while the daemon is away. The extension
+asks `list` again on every connect, after its own `spawn`, `golem`, `close`, `free` and
+`adopt`, when a goblin's report or down arrives, and every 10 s for changes made elsewhere.
 
 `/dnd [--cwd DIR] [--name GLOB] [--status S] [--under NAME]` shows the forest `list`
 returns through those filters, as the tool takes them, in the transcript, as a `dnd-forest`
 entry that pi renders but never sends to the model. Each live actor gets a line of aligned
 columns: its name behind its place in the tree (`├─ ` and `└─ ` under its parent, `│  ` carrying deeper
-levels) and ⚫ for a root or 🔴 for a goblin; its status, running in the theme's success
+levels) and ⚫ for a root, 🔴 for a goblin or 🟡 for a golem; its status, running in the theme's success
 colour, starting in its warning colour, idle plain; its folder's basename; and what it's
 doing, then `· N bg` when it has background processes. The tree and the branch holding this
 actor come first, and a goblin whose parent isn't live is a root of its own. Every dead
