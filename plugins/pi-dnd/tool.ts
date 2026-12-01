@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { parseSpan } from "./span.ts";
-import { type Actor, type ActorCommand, type Caps, type GolemTiming, type ListFilter, type Outgoing, parentOf, type Response } from "./wire.ts";
+import { type Actor, type ActorCommand, type Caps, type GolemTiming, type ListFilter, type Outgoing, supervisorOf, type Response } from "./wire.ts";
 
 export const TOOL_NAME = "dnd";
 
@@ -143,7 +143,7 @@ function listing(actor: Actor, names: Map<string, string>): string {
 		typeof actor.status === "string"
 			? actor.status
 			: `dead (${actor.status.dead.code === null ? "killed" : `exit ${actor.status.dead.code}`})`;
-	const parent = parentOf(actor.supervision);
+	const parent = supervisorOf(actor.supervision);
 	const kind = typeof actor.supervision === "object" && "golem" in actor.supervision ? "golem" : "goblin";
 	const supervision = parent === undefined ? "free" : `${kind} of ${names.get(parent) ?? parent}`;
 	const place = "borrowed" in actor.place ? actor.place.borrowed : `${actor.place.owned.dir} (workspace of ${actor.place.owned.source})`;

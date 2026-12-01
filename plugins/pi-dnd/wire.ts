@@ -116,7 +116,7 @@ export interface SystemTime {
 export type Supervision = "free" | { supervised: { parent: ActorId; caps: Caps } } | { golem: Golem };
 
 /** The actor a supervision answers to: a goblin's parent, a golem's maker. */
-export function parentOf(supervision: Supervision): ActorId | undefined {
+export function supervisorOf(supervision: Supervision): ActorId | undefined {
 	if (supervision === "free") return undefined;
 	return "supervised" in supervision ? supervision.supervised.parent : supervision.golem.maker;
 }

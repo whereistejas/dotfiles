@@ -1,5 +1,5 @@
 import { FOREST_TYPE } from "./forest.ts";
-import { NOTICE_TYPE } from "./inbox.ts";
+import { NOTICE_TYPE, TICK_TYPE } from "./inbox.ts";
 import { TOOL_NAME } from "./tool.ts";
 
 type Block = { type: string; id?: string; name?: string; redacted?: boolean; thinkingSignature?: string };
@@ -18,8 +18,8 @@ export type Entry = {
 };
 
 /**
- * What a goblin's fork keeps of its parent's active path: all of it but the parent's own dnd calls, notices and `/dnd`
- * forests, so the goblin doesn't continue them, and without signed thinking.
+ * What a goblin's fork keeps of its parent's active path: all of it but the parent's own dnd calls, notices, golem ticks
+ * and `/dnd` forests, so the goblin doesn't continue them, and without signed thinking.
  */
 export function forkedPath(entries: Entry[]): Entry[] {
 	const kept = dropOrchestration(entries);
@@ -36,7 +36,7 @@ function stripSignedThinking(entry: Entry): void {
 	);
 }
 
-/** Drops `dnd` calls, notices and forests, and tool calls left without a result (the in-flight `dnd` call's siblings). */
+/** Drops `dnd` calls, notices, ticks and forests, and tool calls left without a result (the in-flight `dnd` call's siblings). */
 function dropOrchestration(entries: Entry[]): Entry[] {
 	const answered = new Set(entries.map((e) => e.message?.toolCallId).filter(Boolean));
 	const droppedCalls = new Set<string>();
@@ -50,7 +50,7 @@ function dropOrchestration(entries: Entry[]): Entry[] {
 	}
 	return relink(entries, ({ type, customType, message }) => {
 		if (type === "custom_message") return customType !== NOTICE_TYPE;
-		if (type === "custom") return customType !== FOREST_TYPE;
+		if (type === "custom") return customType !== FOREST_TYPE && customType !== TICK_TYPE;
 		if (message?.role === "toolResult") return !droppedCalls.has(message.toolCallId ?? "");
 		if (message?.role === "assistant") return (message.content as Block[]).length > 0;
 		return true;

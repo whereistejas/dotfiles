@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { type Delivered, Inbox, type InboxPi, MESSAGE_TYPE, NOTICE_TYPE, untagged } from "./inbox.ts";
+import { type Delivered, Inbox, type InboxPi, MESSAGE_TYPE, NOTICE_TYPE, TICK_TYPE, type Tick, untagged } from "./inbox.ts";
 import type { Body, Envelope, PiLine, Sender } from "./wire.ts";
 
 const ORC = "01a20d51-6ee6-715e-835b-c0883aedcaee";
@@ -15,13 +15,15 @@ type Call = { customType: string; content: string; details: Delivered; turn: str
 function fake() {
 	const calls: Call[] = [];
 	const sent: PiLine[] = [];
+	const entries: { customType: string; data: Tick }[] = [];
 	const pi: InboxPi = {
+		appendEntry: (customType, data) => entries.push({ customType, data }),
 		sendMessage: ({ customType, content, display, details }, { triggerTurn, deliverAs }) => {
 			assert.equal(display, true);
 			calls.push({ customType, content, details, turn: triggerTurn ? (deliverAs ?? "no mode") : "no turn" });
 		},
 	};
-	return { calls, sent, inbox: new Inbox(pi, (line) => sent.push(line)) };
+	return { calls, sent, entries, inbox: new Inbox(pi, (line) => sent.push(line)) };
 }
 
 const envelope = (id: string, body: Body, from: Sender = { actor: ORC }): Envelope => ({
@@ -162,4 +164,30 @@ test("a notice is accepted at once and never consumed, since it starts no turn",
 	inbox.deliver(envelope("m1", { notice: "freed" }, "daemon"));
 	inbox.seen("m1");
 	assert.deepEqual(sent, [{ accepted: "m1" }]);
+});
+
+test("a tick is appended as an entry, never sent to the model: no turn, accepted at once and never consumed", () => {
+	const cases: [string, Body, Tick["state"], string][] = [
+		["answered", { tick: answered }, "answered", "All green"],
+		["cancelled with a partial answer", { tick: { cancelled: { partial: "Half done" } } }, "cancelled", "Cancelled; work may be incomplete. Partial output:\nHalf done"],
+		["cancelled before answering", { tick: { cancelled: { partial: null } } }, "cancelled", "Cancelled before answering."],
+	];
+
+	for (const [name, body, state, text] of cases) {
+		const { calls, sent, entries, inbox } = fake();
+		inbox.deliver(envelope("t1", body, { actor: GOBLIN }));
+		inbox.seen("t1");
+		assert.deepEqual([name, calls, entries, sent], [name, [], [{ customType: TICK_TYPE, data: { id: "t1", name: "scout", state, text } }], [{ accepted: "t1" }]]);
+	}
+});
+
+test("a tick delivered again is accepted again, not shown twice", () => {
+	const { entries, sent, inbox } = fake();
+	const tick = envelope("t1", { tick: answered }, { actor: GOBLIN });
+
+	inbox.deliver(tick);
+	inbox.deliver(tick);
+
+	assert.equal(entries.length, 1);
+	assert.deepEqual(sent, [{ accepted: "t1" }, { accepted: "t1" }]);
 });

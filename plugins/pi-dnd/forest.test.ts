@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { forestLines, goblinStatus, type Paint, type Row } from "./forest.ts";
+import { footerStatus, forestLines, type Paint, type Row } from "./forest.ts";
 import type { Listed, Status } from "./wire.ts";
 
 const none = { force_push: false, subagents: false, tools: "all" as const };
@@ -17,6 +17,12 @@ const actor = (name: string, parent?: string, status: Status = "idle", folder = 
 	processes,
 });
 
+const golem = (name: string, maker: string, status: Status = "idle"): Listed => ({
+	...actor(name),
+	supervision: { golem: { maker, model: "anthropic/claude-haiku-5-5", prompt: "check", timeout: "30s", every: "5m", until: { secs_since_epoch: 7200, nanos_since_epoch: 0 }, next: { secs_since_epoch: 300, nanos_since_epoch: 0 } } },
+	status,
+});
+
 const dead: Status = { dead: { code: 1, tail: [] } };
 
 const plain: Paint = (_tone, text) => text;
@@ -24,7 +30,7 @@ const plain: Paint = (_tone, text) => text;
 /** The name column of each line: what comes before the status. */
 const names = (lines: string[]) => lines.map((line) => line.split(/ +(?:running|starting|idle)/)[0]);
 
-test("the goblin status counts only the actor's own goblins that aren't dead", () => {
+test("the footer counts the actor's own goblins and golems apart, each only while it isn't dead, and leaves out a zero", () => {
 	const actors = [
 		actor("orc"),
 		actor("scout", "orc", "running"),
@@ -34,17 +40,36 @@ test("the goblin status counts only the actor's own goblins that aren't dead", (
 		actor("grandgoblin", "scout"),
 		actor("other"),
 		actor("stranger", "other"),
+		golem("watch", "orc", "running"),
+		golem("tail", "orc"),
+		golem("old", "orc", dead),
+		golem("shut", "orc", "closed"),
+		golem("scout-watch", "scout"),
+		golem("lonely", "other"),
 	];
 	const cases: [string, string | undefined][] = [
-		["orc", "🔴 2"],
-		["scout", "🔴 1"],
+		["orc", "🔴 2 🟡 2"],
+		["scout", "🔴 1 🟡 1"],
+		["other", "🔴 1 🟡 1"],
 		["grandgoblin", undefined],
 		["nobody", undefined],
 	];
 
 	for (const [me, expected] of cases) {
-		assert.deepEqual([me, goblinStatus(actors, me)], [me, expected]);
+		assert.deepEqual([me, footerStatus(actors, me)], [me, expected]);
 	}
+	assert.equal(footerStatus([actor("orc"), golem("watch", "orc")], "orc"), "🟡 1");
+	assert.equal(footerStatus([actor("orc"), actor("scout", "orc")], "orc"), "🔴 1");
+});
+
+test("a golem is drawn under its maker behind 🟡", () => {
+	const rows: Row[] = [
+		{ actor: actor("orc", undefined, "running"), doing: undefined },
+		{ actor: actor("scout", "orc"), doing: undefined },
+		{ actor: golem("watch", "orc"), doing: "Checks the build" },
+	];
+
+	assert.deepEqual(names(forestLines(rows, "orc", 200, plain)), ["⚫ orc", "├─ 🔴 scout", "└─ 🟡 watch"]);
 });
 
 test("the forest aligns each actor's name under its Orc, status, folder and what it's doing, with its background processes", () => {

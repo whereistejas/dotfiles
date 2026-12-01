@@ -7,12 +7,12 @@ import type { ExtensionAPI, ExtensionContext, ThemeColor } from "@earendil-works
 import type { Component } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
-import { renderDelivered } from "./card.ts";
+import { renderDelivered, renderTick } from "./card.ts";
 import { Connection, type Pushed, userCommand } from "./connection.ts";
-import { FOREST_TYPE, forestLines, goblinStatus, type Row, type Tone } from "./forest.ts";
+import { FOREST_TYPE, footerStatus, forestLines, type Row, type Tone } from "./forest.ts";
 import { forkSession } from "./fork.ts";
 import { actorName, paneOf } from "./hello.ts";
-import { type Delivered, Inbox, MESSAGE_TAG, MESSAGE_TYPE, NOTICE_TAG, NOTICE_TYPE, REPORT_TAG } from "./inbox.ts";
+import { type Delivered, Inbox, MESSAGE_TAG, MESSAGE_TYPE, NOTICE_TAG, NOTICE_TYPE, REPORT_TAG, TICK_TYPE } from "./inbox.ts";
 import { type Entry, lastAnswer, outcome } from "./outcome.ts";
 import { blockReason, type Runner, TEMP_ROOTS } from "./policy.ts";
 import { runSubcommand } from "./slash.ts";
@@ -23,10 +23,10 @@ import { type ActorId, LIST_STATUSES, type ListFilter, type Listed, type Supervi
 const SOCKET = process.env.DND_SOCKET ?? path.join(os.homedir(), ".local", "state", "dnd", "dnd.sock");
 const DRY_RUN_MS = 30_000;
 const OFF_DND = "dnd needs a saved session running in a Rex block";
-/** The footer status's key, and how often it catches up with goblins changed elsewhere. */
+/** The footer status's key, and how often it catches up with goblins and golems changed elsewhere. */
 const STATUS = "dnd";
 const STATUS_MS = 10_000;
-/** The tool's actions after which this actor's goblins may have changed. */
+/** The tool's actions after which this actor's goblins or golems may have changed. */
 const REGROUPS = new Set(["spawn", "golem", "close", "free", "adopt"]);
 const TONES: Record<Tone, ThemeColor> = { running: "success", starting: "warning", dead: "dim" };
 /** The event every supervision the daemon tells goes out on, for other extensions such as pi-window-title. */
@@ -70,7 +70,7 @@ export default function (pi: ExtensionAPI) {
 			},
 		});
 		connection = lines;
-		inbox = new Inbox({ sendMessage: pi.sendMessage.bind(pi) }, (line) => lines.send(line));
+		inbox = new Inbox({ sendMessage: pi.sendMessage.bind(pi), appendEntry: pi.appendEntry.bind(pi) }, (line) => lines.send(line));
 		me = actor;
 		ui = ctx.ui;
 		statusTimer = setInterval(() => showGoblins(), STATUS_MS);
@@ -103,10 +103,10 @@ export default function (pi: ExtensionAPI) {
 		return response.actors;
 	}
 
-	/** Shows this actor's live goblins in the footer, and nothing while it has none or the daemon is away. */
+	/** Shows this actor's live goblins and golems in the footer, and nothing while it has none or the daemon is away. */
 	function showGoblins() {
 		void listed().then(
-			(actors) => ui?.setStatus(STATUS, me && goblinStatus(actors, me)),
+			(actors) => ui?.setStatus(STATUS, me && footerStatus(actors, me)),
 			() => ui?.setStatus(STATUS, undefined),
 		);
 	}
@@ -121,6 +121,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.registerMessageRenderer(MESSAGE_TYPE, renderDelivered);
 	pi.registerMessageRenderer(NOTICE_TYPE, renderDelivered);
+	pi.registerEntryRenderer(TICK_TYPE, renderTick);
 
 	// A run lasts until `agent_settled`, not `agent_end`: pi may go on with a retry or a queued message.
 	pi.on("agent_start", () => connection?.send("started"));
@@ -145,7 +146,7 @@ export default function (pi: ExtensionAPI) {
 		label: "dnd",
 		description: `Command other pi sessions (actors) through the dnd daemon. This session is the Orc of the goblins it spawns or adopts: they report here at the end of every run. Name an actor by its name or id (from list).
 - spawn: needs name and task. By default the goblin starts from a fork of this conversation, so the task can be short; fresh: true starts it with no conversation, so the task must be a complete brief. write: true gives it its own new jj workspace; otherwise it works in this folder. model: "provider/id[:thinking]" (default: this session's). Caps, which only narrow down the tree: force_push lets it rewrite remote branches, subagents lets it spawn and adopt, tools lists the only tools it may call, by the exact names pi has (lowercase, e.g. read, bash); an unknown name fails the call. Every goblin may commit, push and write MRs, and write only inside jj working copies and temporary folders.
-- golem: needs name and task. Makes a golem: a read-only session in this folder that runs task, a standing prompt, as one continuing conversation, every `every` (default 5m), aborting a run after `timeout` (default 30s), and closed `until` after it's made (default 2h). Spans are a number and s, m or h. Each of its runs shows to the user as a tick in this transcript and never reaches you; peek at it for what it found. model: "provider/id[:thinking]" (default: this session's), locked for its life. It can't be freed, adopted or resumed: close it and make a new one.
+- golem: needs name and task. Makes a golem: a read-only session in this folder that runs task, a standing prompt, as one continuing conversation, every <every> (default 5m), aborting a run after <timeout> (default 30s), and closed <until> after it's made (default 2h). Spans are a number and s, m or h. Each of its runs shows to the user as a tick in this transcript and never reaches you; peek at it for what it found. model: "provider/id[:thinking]" (default: this session's), locked for its life. It can't be freed, adopted or resumed: close it and make a new one.
 - adopt: makes a running actor (target) a goblin of this session, under the caps given.
 - free: cuts a goblin (target) loose: it answers to nobody and runs under no policy.
 - send: delivers message to target. To your own goblin it's an instruction; to anyone else it's a request, answered when its run ends. when_busy: steer (default) lands after its current tool call, queue waits for its run to end.

@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { type Actor, type ActorId, isLive, type Listed, type Live } from "./wire.ts";
+import { type Actor, type ActorId, isLive, type Listed, type Live, supervisorOf } from "./wire.ts";
 
 const GAP = "  ";
 const GRAPHEMES = new Intl.Segmenter();
@@ -31,10 +31,15 @@ interface Part {
 	tone?: Tone;
 }
 
-/** The footer status for an actor's live goblins (direct children not dead), or none when it has none. */
-export function goblinStatus(actors: Actor[], me: ActorId): string | undefined {
-	const live = actors.filter((actor) => parentOf(actor) === me && isLive(actor.status)).length;
-	return live > 0 ? `🔴 ${live}` : undefined;
+/**
+ * The footer status for an actor's live goblins and golems (direct children not dead), each counted apart behind its
+ * marker and left out while it's zero, or none when it has neither.
+ */
+export function footerStatus(actors: Actor[], me: ActorId): string | undefined {
+	const live = actors.filter((actor) => parentOf(actor) === me && isLive(actor.status));
+	const golems = live.filter(isGolem).length;
+	const counts = [`🔴 ${live.length - golems}`, `🟡 ${golems}`].filter((count) => !count.endsWith(" 0"));
+	return counts.length > 0 ? counts.join(" ") : undefined;
 }
 
 /**
@@ -46,7 +51,7 @@ export function forestLines(rows: Row[], me: ActorId, width: number, paint: Pain
 	const dead = rows.filter((row) => !isLive(row.actor.status)).map((row) => row.actor.name);
 
 	const lines = tree(live, me).map(({ prefix, row: { actor, doing } }) => ({
-		name: `${prefix}${actor.supervision === "free" ? "⚫" : "🔴"} ${actor.name}`,
+		name: `${prefix}${marker(actor)} ${actor.name}`,
 		status: actor.status,
 		folder: path.basename("borrowed" in actor.place ? actor.place.borrowed : actor.place.owned.dir),
 		doing,
@@ -66,6 +71,15 @@ export function forestLines(rows: Row[], me: ActorId, width: number, paint: Pain
 	});
 	if (dead.length > 0) shown.push(fit([{ text: deadLine(dead, width), tone: "dead" }], width, paint));
 	return shown;
+}
+
+function isGolem(actor: Actor): boolean {
+	return typeof actor.supervision === "object" && "golem" in actor.supervision;
+}
+
+/** ⚫ for a root, 🔴 for a goblin and 🟡 for a golem. */
+function marker(actor: Actor): string {
+	return actor.supervision === "free" ? "⚫" : isGolem(actor) ? "🟡" : "🔴";
 }
 
 /** The rows depth first under their parents, each behind the prefix that draws its place, the tree and the branch holding `me` first. */
@@ -136,5 +150,5 @@ function cells(text: string): number {
 }
 
 function parentOf(actor: Actor | undefined): ActorId | undefined {
-	return actor && actor.supervision !== "free" ? actor.supervision.supervised.parent : undefined;
+	return actor && supervisorOf(actor.supervision);
 }

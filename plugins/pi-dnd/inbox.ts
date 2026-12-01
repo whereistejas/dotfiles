@@ -1,7 +1,9 @@
-import type { ActorId, Envelope, Exit, MessageId, Outcome, PiLine } from "./wire.ts";
+import type { ActorId, Body, Envelope, Exit, MessageId, Outcome, PiLine } from "./wire.ts";
 
-/** The part of pi the inbox uses: its ExtensionAPI's `sendMessage`. */
+/** The part of pi the inbox uses: its ExtensionAPI's `sendMessage` and `appendEntry`. */
 export interface InboxPi {
+	/** Adds an entry the transcript can draw and the model never sees. */
+	appendEntry(customType: string, data: Tick): void;
 	sendMessage(message: { customType: string; content: string; display: true; details: Delivered }, options: { triggerTurn: boolean; deliverAs?: "steer" | "followUp" }): void;
 }
 
@@ -9,7 +11,21 @@ export interface InboxPi {
 export const NOTICE_TYPE = "dnd-notice";
 export const MESSAGE_TYPE = "dnd-message";
 
-/** What a delivery is: the kind of its body. */
+/** The custom entry a golem's tick is shown as: drawn in the transcript, never sent to the model. */
+export const TICK_TYPE = "dnd-tick";
+
+/** A golem's settle as its maker's transcript shows it. */
+export interface Tick {
+	id: MessageId;
+	/** The golem's name, as its envelope gives it (its id if it doesn't). */
+	name: string;
+	/** How the run ended: `answered`, or `cancelled` for a timeout or an abort. */
+	state: string;
+	/** What it answered, or what it answered before it was cancelled. */
+	text: string;
+}
+
+/** What a delivery is: the kind of its body, a tick being shown apart. */
 export type Kind = "input" | "request" | "reply" | "report" | "down" | "notice";
 
 /** What the transcript shows a delivery by, kept in its custom message's details. */
@@ -83,7 +99,13 @@ export class Inbox {
 
 	private handOver(envelope: Envelope) {
 		const { id, body } = envelope;
-		const message = { ...render(envelope), display: true as const };
+		if ("tick" in body) {
+			this.pi.appendEntry(TICK_TYPE, tickOf(envelope, body.tick));
+			this.accept(id);
+			return;
+		}
+
+		const message = { ...render({ ...envelope, body }), display: true as const };
 		if ("notice" in body) {
 			this.pi.sendMessage({ customType: NOTICE_TYPE, ...message }, { triggerTurn: false });
 			this.accept(id);
@@ -103,8 +125,15 @@ export function untagged(content: string): string {
 	return TAGGED.exec(content)?.[2] ?? content;
 }
 
+/** What a golem's maker shows of one of its settles. */
+function tickOf({ id, from, names }: Envelope, outcome: Outcome): Tick {
+	const golem = typeof from === "string" ? from : from.actor;
+	const text = "answered" in outcome ? outcome.answered.text : outcomeText(outcome);
+	return { id, name: names?.[golem] ?? golem, state: stateOf(outcome), text };
+}
+
 /** The text the model reads for a delivery, and what the transcript shows it by. */
-function render({ id, from, body, names }: Envelope): { content: string; details: Delivered } {
+function render({ id, from, body, names }: Envelope & { body: Exclude<Body, { tick: Outcome }> }): { content: string; details: Delivered } {
 	const sender = typeof from === "string" ? from : from.actor;
 	const named = (actor: ActorId) => names?.[actor] ?? actor;
 	const name = typeof from === "string" ? from : named(from.actor);
