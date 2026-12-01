@@ -9,17 +9,20 @@
 //! [`UserCommand::Forget`].
 //!
 //! A [`Spawn`] says what to start: a [`Context`] (a fork pi wrote, or nothing) in a [`Folder`]
-//! (borrowed, or a new jj workspace). A [`Filter`] says which actors `list` shows.
+//! (borrowed, or a new jj workspace). [`ActorCommand::Golem`] makes a golem under the caller,
+//! which needs no cap, and nothing frees, adopts or resumes one. A [`Filter`] says which actors
+//! `list` shows.
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
 
 use crate::actor::{Actor, ActorId, Caps, Name, NameError, Place, SessionFile, Status};
+use crate::golem::Timing;
 use crate::message::Outgoing;
 
 /// What the user asks, one command per connection.
@@ -54,6 +57,16 @@ pub enum ActorCommand {
         #[serde(flatten)]
         spawn: Spawn,
         caps: Caps,
+    },
+    /// Starts a golem under the caller, fresh, in the caller's folder, running `task` on every
+    /// tick. It needs no cap.
+    Golem {
+        name: Name,
+        task: String,
+        /// Locked for the golem's life. The caller says it: the daemon doesn't know the caller's.
+        model: Model,
+        #[serde(flatten)]
+        timing: Timing,
     },
     /// Moves a live actor, with its goblins, under the caller, under `caps` from its next tool
     /// call.
@@ -267,6 +280,12 @@ impl Display for Model {
     }
 }
 
+impl Serialize for Model {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 impl TryFrom<String> for Model {
     type Error = ModelError;
 
@@ -344,8 +363,11 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::actor::{ActorId, NameError};
+    use crate::golem::{Span, Timing};
 
-    use super::{Filter, Glob, Model, ModelError, StatusFilter, Target, Thinking, UserCommand};
+    use super::{
+        ActorCommand, Filter, Glob, Model, ModelError, StatusFilter, Target, Thinking, UserCommand,
+    };
 
     #[test]
     fn a_model_parses_into_provider_id_and_thinking() {
@@ -448,6 +470,51 @@ mod tests {
             assert_eq!(
                 (line, serde_json::from_str::<UserCommand>(line).ok()),
                 (line, expected)
+            );
+        }
+    }
+
+    #[test]
+    fn a_golem_command_takes_its_timing_as_given_and_defaults_the_rest() {
+        let golem = |timing| ActorCommand::Golem {
+            name: "watch".parse().expect("a name"),
+            task: "check the build".to_owned(),
+            model: "anthropic/claude-haiku-5-5:low"
+                .parse()
+                .expect("a model with a provider"),
+            timing,
+        };
+        let one_minute = Span::try_from("1m".to_owned()).expect("a span");
+        let cases = [
+            (
+                "no timing",
+                r#"{"golem":{"name":"watch","task":"check the build","model":"anthropic/claude-haiku-5-5:low"}}"#,
+                Some(golem(Timing::default())),
+            ),
+            (
+                "every set",
+                r#"{"golem":{"name":"watch","task":"check the build","model":"anthropic/claude-haiku-5-5:low","every":"1m"}}"#,
+                Some(golem(Timing {
+                    every: one_minute,
+                    ..Timing::default()
+                })),
+            ),
+            (
+                "no model",
+                r#"{"golem":{"name":"watch","task":"check the build"}}"#,
+                None,
+            ),
+            (
+                "a span with no unit",
+                r#"{"golem":{"name":"watch","task":"t","model":"a/b","every":"5"}}"#,
+                None,
+            ),
+        ];
+
+        for (case, line, expected) in cases {
+            assert_eq!(
+                (case, serde_json::from_str::<ActorCommand>(line).ok()),
+                (case, expected)
             );
         }
     }

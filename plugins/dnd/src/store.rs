@@ -37,7 +37,7 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
 
-    use crate::actor::tests::{actor, goblin_of, id};
+    use crate::actor::tests::{actor, goblin_of, golem_of, id};
     use crate::actor::{
         Actor, Author, Caps, Exit, Place, SessionFile, Supervision, Tools, Workspace,
     };
@@ -84,8 +84,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// An actor in every status, place and supervision, and a message of every kind in every
-    /// delivery state.
+    /// An actor in every status, place and supervision, a golem among them, and a message of every
+    /// kind in every delivery state.
     pub(crate) fn every_kind() -> State {
         let orc = actor(1, Supervision::Free);
 
@@ -134,6 +134,9 @@ pub(crate) mod tests {
         closed.workspace_removed(vec!["kpqvunts".parse().expect("a change id")]);
         closed.close();
 
+        let mut golem = golem_of(1);
+        golem.connect();
+
         let input = Envelope::address(
             outgoing("input", WhenBusy::Steer),
             Author::User,
@@ -159,6 +162,8 @@ pub(crate) mod tests {
         .expect("a goblin reports");
         let down = Envelope::down(MessageId::new("down"), &goblin, exit(), at(5))
             .expect("a goblin sends down");
+        let tick = Envelope::report(MessageId::new("tick"), &golem, answered(), at(7))
+            .expect("a golem ticks its maker");
         let notice = Envelope::notice(
             MessageId::new("notice"),
             &idle,
@@ -173,13 +178,14 @@ pub(crate) mod tests {
             (report, Delivery::Queued),
             (down, Delivery::Queued),
             (notice, Delivery::Delivered),
+            (tick, Delivery::Queued),
         ];
         let messages = messages
             .into_iter()
             .map(|(envelope, delivery)| Tracked { envelope, delivery })
             .collect();
 
-        State::new([orc, goblin, idle, dead, closed], messages)
+        State::new([orc, goblin, idle, dead, closed, golem], messages)
     }
 
     #[test]

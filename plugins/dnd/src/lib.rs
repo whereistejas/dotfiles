@@ -3,6 +3,7 @@
 //!
 //! - [`actor`]: an [`actor::Actor`] is a pi session, the pane its terminal runs in and its folder, and its one
 //!   edge in the supervision tree.
+//! - [`golem`]: what makes an actor a golem: its maker, model, prompt and schedule.
 //! - [`message`]: the [`message::Envelope`]s the daemon routes between actors and the user.
 //! - [`command`]: what a client asks the daemon to do.
 //! - [`wire`]: the lines on the daemon's socket that carry commands, messages and pi's events.
@@ -22,6 +23,7 @@
 pub mod actor;
 pub mod command;
 pub mod daemon;
+pub mod golem;
 pub mod host;
 pub mod message;
 pub mod server;

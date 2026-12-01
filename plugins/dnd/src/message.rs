@@ -7,8 +7,9 @@
 //!   recipient's parent or the user, and into [`Body::Request`] when it comes from anyone else.
 //! - [`Envelope::reply_to`] answers a request, and only a request, so messages can't make two
 //!   actors answer each other forever.
-//! - [`Envelope::report`] and [`Envelope::down`] go to a supervised actor's parent; a free actor
-//!   has nobody to tell.
+//! - [`Envelope::report`] goes to a supervised actor's parent, and [`Envelope::down`] too; a free
+//!   actor has nobody to tell. A golem's report is a [`Body::Tick`], which its maker shows its user
+//!   but never its model, and a golem's death tells its maker nothing.
 //! - [`Envelope::notice`] tells an actor it was freed or adopted.
 //!
 //! An envelope also carries the names of the actors it mentions, which the daemon adds with
@@ -21,7 +22,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::actor::{Actor, ActorId, Author, Exit, Name, SessionFile};
+use crate::actor::{Actor, ActorId, Author, Exit, Name, SessionFile, Supervision};
 
 /// Chosen by the sender. Sending the same id twice returns the first message, so a client may
 /// retry after a crash.
@@ -116,6 +117,7 @@ impl Envelope {
                 Body::Input { .. }
                 | Body::Reply { .. }
                 | Body::Report(_)
+                | Body::Tick(_)
                 | Body::Down { .. }
                 | Body::Notice(_),
                 _,
@@ -136,22 +138,30 @@ impl Envelope {
         })
     }
 
+    /// A report to the parent of a supervised actor, a [`Body::Tick`] to the maker of a golem.
     /// `None` for a free actor.
     pub fn report(id: MessageId, from: &Actor, outcome: Outcome, at: SystemTime) -> Option<Self> {
         let parent = *from.parent()?;
+        let body = match from.supervision() {
+            Supervision::Golem(_) => todo!("a tick of {outcome:?}"),
+            Supervision::Free | Supervision::Supervised { .. } => Body::Report(outcome),
+        };
         Some(Self {
             id,
             from: Sender::Actor(*from.id()),
             to: parent,
-            body: Body::Report(outcome),
+            body,
             at,
             names: BTreeMap::new(),
         })
     }
 
-    /// `None` for a free actor.
+    /// `None` for a free actor, and for a golem: its death tells its maker nothing.
     pub fn down(id: MessageId, dead: &Actor, exit: Exit, at: SystemTime) -> Option<Self> {
         let parent = *dead.parent()?;
+        if dead.golem().is_some() {
+            todo!("tell a golem's maker nothing")
+        }
         let body = Body::Down {
             actor: *dead.id(),
             exit,
@@ -190,6 +200,7 @@ impl Envelope {
             | Body::Request { .. }
             | Body::Reply { .. }
             | Body::Report(_)
+            | Body::Tick(_)
             | Body::Notice(Notice::Freed) => None,
         };
 
@@ -265,6 +276,9 @@ pub enum Body {
     },
     /// To the parent, at every settle of a supervised actor.
     Report(Outcome),
+    /// To the maker, at every settle of a golem. Its extension shows it to its user and never
+    /// sends it to the model: it starts no turn, is accepted at once and is never consumed.
+    Tick(Outcome),
     /// To the parent, when a goblin's pi or its terminal dies.
     Down {
         actor: ActorId,
@@ -317,10 +331,10 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::SystemTime;
 
-    use crate::actor::tests::{actor, goblin_of, id};
+    use crate::actor::tests::{actor, goblin_of, golem_of, id};
     use crate::actor::{ActorId, Author, Exit, Name, Supervision};
 
-    use super::{Body, Envelope, MessageId, Notice, Outcome, Outgoing, WhenBusy};
+    use super::{Body, Envelope, MessageId, Notice, Outcome, Outgoing, Sender, WhenBusy};
 
     fn outgoing() -> Outgoing {
         Outgoing {
@@ -391,6 +405,30 @@ mod tests {
             );
             assert_eq!((from.id(), report.is_some()), (from.id(), reported));
         }
+    }
+
+    #[test]
+    fn a_golems_settle_is_a_tick_for_its_maker_and_its_death_tells_nobody() {
+        let golem = golem_of(1);
+        let at = SystemTime::UNIX_EPOCH;
+        let exit = Exit {
+            code: Some(1),
+            tail: Vec::new(),
+        };
+
+        let tick = Envelope::report(MessageId::new("t1"), &golem, cancelled(), at)
+            .expect("a golem reports to its maker");
+        let down = Envelope::down(MessageId::new("d1"), &golem, exit, at);
+
+        assert_eq!(
+            (tick.body(), tick.to(), tick.from(), down),
+            (
+                &Body::Tick(cancelled()),
+                &id(1),
+                &Sender::Actor(id(6)),
+                None
+            )
+        );
     }
 
     #[test]

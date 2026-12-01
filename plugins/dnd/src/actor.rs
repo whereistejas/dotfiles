@@ -2,9 +2,9 @@
 //! works in.
 //!
 //! [`Actor`] is keyed by [`ActorId`], the pi session id, which stays the same across resume, adopt
-//! and free. [`Supervision`] is the actor's one edge in the tree: free, or supervised by a parent
-//! under [`Caps`]. Only the child stores the edge, so an Orc's goblins are the actors whose parent
-//! it is. [`Place`] says whether the actor owns its folder as a [`Workspace`] or borrows one, and
+//! and free. [`Supervision`] is the actor's one edge in the tree: free, supervised by a parent
+//! under [`Caps`], or a [`Golem`] of its maker. Only the child stores the edge, so an Orc's goblins
+//! and golems are the actors whose parent it is. [`Place`] says whether the actor owns its folder as a [`Workspace`] or borrows one, and
 //! [`Status`] tracks its process, and whether its pi is in a run. A closed actor stays, dead, until
 //! it's forgotten; its workspace, removed, keeps the [`ChangeId`]s it sat on, so a resume can add
 //! it back.
@@ -14,6 +14,8 @@
 //!           /          \
 //!   goblin (Supervised)  goblin (Supervised)
 //!   Place::Owned         Place::Borrowed
+//!                           |
+//!                        golem (Golem)
 //! ```
 
 use std::collections::BTreeSet;
@@ -21,9 +23,12 @@ use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::golem::Golem;
 
 /// A pi session id. pi's ids are UUIDv7, so their order is the order the sessions were made in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -239,11 +244,16 @@ impl Actor {
         &self.status
     }
 
-    /// `None` for a free actor.
+    /// `None` for a free actor; a golem's is its maker.
     pub fn parent(&self) -> Option<&ActorId> {
+        self.supervision.parent()
+    }
+
+    /// `None` unless it is a golem.
+    pub fn golem(&self) -> Option<&Golem> {
         match &self.supervision {
-            Supervision::Free => None,
-            Supervision::Supervised { parent, .. } => Some(parent),
+            Supervision::Golem(golem) => Some(golem),
+            Supervision::Free | Supervision::Supervised { .. } => None,
         }
     }
 }
@@ -282,6 +292,14 @@ impl Actor {
     /// Its pi's run settled.
     pub fn settle(&mut self) {
         self.status = Status::Idle;
+    }
+
+    /// A tick of its golem fell due at `now`. Nothing happens to an actor that isn't a golem.
+    pub fn ticked(&mut self, now: SystemTime) {
+        match &mut self.supervision {
+            Supervision::Golem(golem) => golem.ticked(now),
+            Supervision::Free | Supervision::Supervised { .. } => {}
+        }
     }
 
     pub fn die(&mut self, exit: Exit) {
@@ -491,6 +509,20 @@ pub enum Supervision {
     Free,
     /// Reports to `parent` at every settle and works under `caps`.
     Supervised { parent: ActorId, caps: Caps },
+    /// Runs its maker's prompt on a schedule, read-only, and shows its maker each settle without
+    /// telling its model. Nothing frees, adopts or resumes it.
+    Golem(Golem),
+}
+
+impl Supervision {
+    /// `None` when free; a golem's is its maker.
+    pub fn parent(&self) -> Option<&ActorId> {
+        match self {
+            Self::Free => None,
+            Self::Supervised { parent, .. } => Some(parent),
+            Self::Golem(golem) => Some(golem.maker()),
+        }
+    }
 }
 
 /// What a supervised actor may do beyond the base policy, which allows committing, pushing and
@@ -573,8 +605,11 @@ pub struct Exit {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::PathBuf;
+    use std::time::SystemTime;
 
     use uuid::Uuid;
+
+    use crate::golem::{Golem, Timing};
 
     use super::{
         Actor, ActorId, Caps, ChangeId, Exit, Pane, PaneError, Place, SessionFile, Status,
@@ -609,6 +644,20 @@ pub(crate) mod tests {
                 caps: Caps::default(),
             },
         )
+    }
+
+    /// A golem, actor 6, of actor `maker`.
+    pub(crate) fn golem_of(maker: u128) -> Actor {
+        let golem = Golem::new(
+            id(maker),
+            "anthropic/claude-haiku-5-5"
+                .parse()
+                .expect("a model with a provider"),
+            "check the build".to_owned(),
+            Timing::default(),
+            SystemTime::UNIX_EPOCH,
+        );
+        actor(6, Supervision::Golem(golem))
     }
 
     #[test]
@@ -748,6 +797,22 @@ pub(crate) mod tests {
             assert_eq!(
                 (case, freed, goblin.parent().is_none()),
                 (case, frees, frees)
+            );
+        }
+    }
+
+    #[test]
+    fn a_golems_parent_is_its_maker_and_it_is_the_only_one_with_a_golem() {
+        let cases = [
+            ("a free actor", actor(1, Supervision::Free), None, false),
+            ("a goblin", goblin_of(1), Some(id(1)), false),
+            ("a golem", golem_of(1), Some(id(1)), true),
+        ];
+
+        for (case, actor, parent, is_golem) in cases {
+            assert_eq!(
+                (case, actor.parent().copied(), actor.golem().is_some()),
+                (case, parent, is_golem)
             );
         }
     }

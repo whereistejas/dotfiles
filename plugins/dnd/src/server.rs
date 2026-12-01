@@ -7,6 +7,9 @@
 //! the host's outbox to the connected pis. A line for an actor with no connection is dropped: its
 //! message stays queued in the daemon, which sends it again on the actor's next hello.
 //!
+//! Time reaches the daemon through [`Server::wake`], which `serve` calls whenever the next golem
+//! tick or deadline is due, [`Server::until_wake`] away, so a quiet daemon sleeps.
+//!
 //! A connection opens with an [`Opening`]. A user command gets one [`Response`] and the
 //! connection closes. A pi's hello makes the connection that actor's until it closes, which the
 //! daemon takes as the pi's exit.
@@ -20,7 +23,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
@@ -93,6 +96,17 @@ impl<H: Host, S: Store, P: Peer> Server<H, S, P> {
             eprintln!("dnd: the state wasn't saved: {error}");
         }
         self.flush();
+    }
+
+    /// How long until the daemon has something to do for the clock, at most [`IDLE`].
+    pub fn until_wake(&self) -> Duration {
+        todo!("{:?}", self.daemon.next_wake())
+    }
+
+    /// Does what the clock made due, if anything: a golem's tick or its closing. It saves and
+    /// writes the outbox only then.
+    pub fn wake(&mut self) {
+        todo!()
     }
 
     fn line(&mut self, id: ConnectionId, line: &str) {
@@ -191,6 +205,9 @@ impl Peer for UnixStream {
     }
 }
 
+/// How long the daemon thread waits for an event when no golem needs waking.
+const IDLE: Duration = Duration::from_secs(60);
+
 /// How long a write to a client may block the daemon thread before it gives up on the line.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -199,8 +216,13 @@ pub fn serve<H: Host, S: Store>(listener: UnixListener, mut server: Server<H, S,
     let (events, received) = mpsc::channel();
     thread::spawn(move || accept(&listener, &events));
 
-    for event in received {
-        server.handle(event);
+    loop {
+        match received.recv_timeout(server.until_wake()) {
+            Ok(event) => server.handle(event),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        server.wake();
     }
 }
 
@@ -243,6 +265,7 @@ mod tests {
     use std::cell::RefCell;
     use std::io;
     use std::rc::Rc;
+    use std::time::Duration;
 
     use serde_json::{Value, json};
     use uuid::Uuid;
@@ -253,7 +276,7 @@ mod tests {
     use crate::store::Store;
     use crate::store::sqlite::SqliteStore;
 
-    use super::{ConnectionId, Event, Peer, Server};
+    use super::{ConnectionId, Event, IDLE, Peer, Server};
 
     /// What a client read, shared with the test that plays it.
     #[derive(Clone, Default)]
@@ -508,5 +531,53 @@ mod tests {
                 (case, before, true)
             );
         }
+    }
+
+    #[test]
+    fn a_golem_is_ticked_when_the_clock_reaches_it_and_the_daemon_sleeps_until_then() {
+        let mut server = server();
+        let orc = pi(&mut server, 1, 1000, "orc");
+        say(
+            &mut server,
+            1,
+            json!({"command": {"golem": {"name": "watch", "task": "check the build", "model": "anthropic/claude-haiku-5-5"}}}),
+        );
+        let watch = pi(&mut server, 2, 1, "watch");
+        let prompts = |watch: &FakePeer| {
+            watch
+                .lines()
+                .iter()
+                .filter(|line| line["deliver"]["body"]["input"]["text"] == json!("check the build"))
+                .count()
+        };
+        let sleep = server.until_wake();
+        for message in watch
+            .lines()
+            .iter()
+            .filter_map(|line| line["deliver"]["id"].as_str().map(str::to_owned))
+        {
+            say(&mut server, 2, json!({"accepted": message}));
+            say(&mut server, 2, json!({"consumed": message}));
+        }
+
+        server.wake();
+        let before = prompts(&watch);
+        server.daemon.host_mut().advance(sleep);
+        server.wake();
+
+        assert!(orc.lines().len() >= 2);
+        assert_eq!(
+            (sleep, before, prompts(&watch)),
+            (Duration::from_secs(300), 1, 2)
+        );
+        assert_eq!(
+            server.store.load().expect("the store loads"),
+            *server.daemon.state()
+        );
+    }
+
+    #[test]
+    fn a_server_with_no_golem_sleeps_for_the_idle_wait() {
+        assert_eq!(server().until_wake(), IDLE);
     }
 }
