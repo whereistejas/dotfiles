@@ -7,8 +7,8 @@
  * the full agent run settles. The summary is saved in the session, so a resumed
  * session gets its title back straight away; a session that has messages
  * but no saved summary gets one generated as it starts. A dnd actor's title
- * leads with ⚫ while it's free and 🔴 while it's supervised, as pi-dnd tells
- * it on the event bus; a pi outside dnd gets no marker.
+ * leads with ⚫ while it's free, 🔴 while it's supervised and 🟡 for a golem, as
+ * pi-dnd tells it on the event bus; a pi outside dnd gets no marker.
  *
  * Title format:  "<marker> <spinner> <summary> — <cwd>"
  *
@@ -26,7 +26,7 @@ const MAX_SUMMARY_CHARS = 48;
 const SUMMARY_ENTRY = "window-title";
 // pi paints its default title after session_start handlers finish.
 const RESTORE_REPAINT_MS = 1000;
-/** The event pi-dnd tells this pi's dnd supervision on: "free", or `{ supervised: … }`. */
+/** The event pi-dnd tells this pi's dnd supervision on: "free", `{ supervised: … }` or `{ golem: … }`. */
 const SUPERVISION = "dnd:supervision";
 
 type ContentBlock = { type?: string; text?: string };
@@ -70,10 +70,13 @@ function savedSummary(entries: SessionEntry[]): string {
 	return "";
 }
 
-/** ⚫ for a free dnd actor, 🔴 for a supervised one, and nothing for anything else. */
+/** ⚫ for a free dnd actor, 🔴 for a supervised one, 🟡 for a golem, and nothing for anything else. */
 function markerOf(supervision: unknown): string {
 	if (supervision === "free") return "⚫";
-	if (typeof supervision === "object" && supervision !== null && "supervised" in supervision) return "🔴";
+	if (typeof supervision === "object" && supervision !== null) {
+		if ("supervised" in supervision) return "🔴";
+		if ("golem" in supervision) return "🟡";
+	}
 	return "";
 }
 

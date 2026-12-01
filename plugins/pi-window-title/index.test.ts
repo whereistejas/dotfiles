@@ -54,13 +54,14 @@ test("the title spinner survives low-level agent_end and stops when settled", as
 	assert.equal(titles.length, count);
 });
 
-test("the title is marked ⚫ for a free dnd actor, 🔴 for a supervised one, and not at all outside dnd", async (t) => {
+test("the title is marked ⚫ for a free dnd actor, 🔴 for a supervised one, 🟡 for a golem, and not at all outside dnd", async (t) => {
 	const cases = [
 		["outside dnd", [], `task — ${cwd}`],
 		["free", ["free"], `⚫ task — ${cwd}`],
 		["supervised", [supervised], `🔴 task — ${cwd}`],
 		["adopted", ["free", supervised], `🔴 task — ${cwd}`],
 		["freed", [supervised, "free"], `⚫ task — ${cwd}`],
+		["golem", [{ golem: { maker: "orc", model: "anthropic/claude-haiku-5-5", timeout: "30s" } }], `🟡 task — ${cwd}`],
 	] as const;
 
 	for (const [name, told, expected] of cases) {
