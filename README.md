@@ -6,7 +6,7 @@ Configuration files for macOS, managed with [Jujutsu](https://martinvonz.github.
 
 ### Terminal & Shell
 
-- Rex — terminal emulator, which pi sessions and dnd goblins run in (`config/rex/init.lua`)
+- Rex — terminal emulator, which pi sessions and dnd goblins run in (`config/rex/init.lua`; the app's own settings and themes in `config/rex/settings.json`, synced with `scripts/rex-settings save|apply`)
 - Bash — shell (readline settings in `inputrc`)
 - [Berkeley Mono](https://berkeleygraphics.com/typefaces/berkeley-mono/) — font for Neovide
 

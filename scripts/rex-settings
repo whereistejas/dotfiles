@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+# Keep Rex.app's settings, which live in its preferences rather than init.lua, in config/rex/settings.json.
+#   rex-settings save   copy the app's settings into the repo
+#   rex-settings apply  write the repo's settings into the app (quit Rex first, or it overwrites them on exit)
+# App state (window frames, focus, unread marks, updater and sync bookkeeping) is left alone.
+
+import json
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+
+DOMAIN = "com.superlogical.rex"
+FILE = Path(__file__).resolve().parent.parent / "config" / "rex" / "settings.json"
+PREFIXES = ("Workspace.", "rex.")
+STATE = {
+    "Workspace.activityGroupingResetToPriority",
+    "Workspace.lastFocusedSession",
+    "Workspace.launchKeyboardLayoutID",
+    "Workspace.programActivitySeen",
+    "Workspace.unreadMarks",
+    "rex.local-server.cached-route.v1",
+    "rex.sync.hosts-migrated.v1",
+}
+JSON_DATA = {"Workspace.customThemes"}
+
+
+def fail(msg):
+    sys.stderr.write(f"rex-settings: {msg}\n")
+    sys.exit(1)
+
+
+def read_prefs():
+    out = subprocess.run(["defaults", "export", DOMAIN, "-"], capture_output=True, check=True).stdout
+    return plistlib.loads(out)
+
+
+def save():
+    prefs = read_prefs()
+    settings = {}
+    for key, value in prefs.items():
+        if not key.startswith(PREFIXES) or key in STATE:
+            continue
+        settings[key] = json.loads(value) if key in JSON_DATA else value
+
+    FILE.write_text(json.dumps(settings, indent=2, sort_keys=True) + "\n")
+    print(f"saved {len(settings)} settings to {FILE}")
+
+
+def apply():
+    if subprocess.run(["pgrep", "-xq", "Rex"]).returncode == 0:
+        fail("quit Rex first, or it overwrites the settings when it exits")
+
+    settings = json.loads(FILE.read_text())
+    prefs = read_prefs()
+    for key, value in settings.items():
+        prefs[key] = json.dumps(value, separators=(",", ":")).encode() if key in JSON_DATA else value
+
+    subprocess.run(["defaults", "import", DOMAIN, "-"], input=plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY), check=True)
+    print(f"applied {len(settings)} settings from {FILE}")
+
+
+commands = {"save": save, "apply": apply}
+if len(sys.argv) != 2 or sys.argv[1] not in commands:
+    fail("usage: rex-settings save|apply")
+commands[sys.argv[1]]()
