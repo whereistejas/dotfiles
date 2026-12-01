@@ -55,8 +55,16 @@ export interface Spawn {
 	task: Outgoing;
 }
 
+/** What a maker sets about a golem's time, each a span like `5m`; the daemon defaults what's absent. */
+export interface GolemTiming {
+	every?: string;
+	timeout?: string;
+	until?: string;
+}
+
 export type ActorCommand =
 	| { spawn: Spawn & { caps: Caps } }
+	| { golem: GolemTiming & { name: string; task: string; model: string } }
 	| { adopt: { actor: string; caps: Caps } }
 	| { free: string }
 	| { resume: string }
@@ -86,7 +94,32 @@ export interface Caps {
 
 export type Tools = "all" | { only: string[] };
 
-export type Supervision = "free" | { supervised: { parent: ActorId; caps: Caps } };
+/** A golem's policy and schedule, as the daemon keeps them. The extension reads the maker, model and timeout. */
+export interface Golem {
+	maker: ActorId;
+	/** `provider/id[:thinking]`, locked for the golem's whole life. */
+	model: string;
+	prompt: string;
+	/** A span like `30s`. */
+	timeout: string;
+	every: string;
+	until: SystemTime;
+	next: SystemTime;
+}
+
+/** serde's form of a `SystemTime`. */
+export interface SystemTime {
+	secs_since_epoch: number;
+	nanos_since_epoch: number;
+}
+
+export type Supervision = "free" | { supervised: { parent: ActorId; caps: Caps } } | { golem: Golem };
+
+/** The actor a supervision answers to: a goblin's parent, a golem's maker. */
+export function parentOf(supervision: Supervision): ActorId | undefined {
+	if (supervision === "free") return undefined;
+	return "supervised" in supervision ? supervision.supervised.parent : supervision.golem.maker;
+}
 
 export type Sender = "user" | "daemon" | { actor: ActorId };
 
@@ -95,8 +128,7 @@ export interface Envelope {
 	from: Sender;
 	to: ActorId;
 	body: Body;
-	/** serde's form of a `SystemTime`. */
-	at: { secs_since_epoch: number; nanos_since_epoch: number };
+	at: SystemTime;
 	/** The names of the actors it mentions, as they were when it was sent. An older daemon doesn't send them. */
 	names?: Record<ActorId, string>;
 }
@@ -106,6 +138,7 @@ export type Body =
 	| { request: { text: string; when_busy: WhenBusy } }
 	| { reply: { re: MessageId; outcome: Outcome } }
 	| { report: Outcome }
+	| { tick: Outcome }
 	| { down: { actor: ActorId; exit: Exit } }
 	| { notice: Notice };
 

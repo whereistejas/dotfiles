@@ -27,7 +27,7 @@ const OFF_DND = "dnd needs a saved session running in a Rex block";
 const STATUS = "dnd";
 const STATUS_MS = 10_000;
 /** The tool's actions after which this actor's goblins may have changed. */
-const REGROUPS = new Set(["spawn", "close", "free", "adopt"]);
+const REGROUPS = new Set(["spawn", "golem", "close", "free", "adopt"]);
 const TONES: Record<Tone, ThemeColor> = { running: "success", starting: "warning", dead: "dim" };
 /** The event every supervision the daemon tells goes out on, for other extensions such as pi-window-title. */
 const SUPERVISION = "dnd:supervision";
@@ -145,12 +145,13 @@ export default function (pi: ExtensionAPI) {
 		label: "dnd",
 		description: `Command other pi sessions (actors) through the dnd daemon. This session is the Orc of the goblins it spawns or adopts: they report here at the end of every run. Name an actor by its name or id (from list).
 - spawn: needs name and task. By default the goblin starts from a fork of this conversation, so the task can be short; fresh: true starts it with no conversation, so the task must be a complete brief. write: true gives it its own new jj workspace; otherwise it works in this folder. model: "provider/id[:thinking]" (default: this session's). Caps, which only narrow down the tree: force_push lets it rewrite remote branches, subagents lets it spawn and adopt, tools lists the only tools it may call, by the exact names pi has (lowercase, e.g. read, bash); an unknown name fails the call. Every goblin may commit, push and write MRs, and write only inside jj working copies and temporary folders.
+- golem: needs name and task. Makes a golem: a read-only session in this folder that runs task, a standing prompt, as one continuing conversation, every `every` (default 5m), aborting a run after `timeout` (default 30s), and closed `until` after it's made (default 2h). Spans are a number and s, m or h. Each of its runs shows to the user as a tick in this transcript and never reaches you; peek at it for what it found. model: "provider/id[:thinking]" (default: this session's), locked for its life. It can't be freed, adopted or resumed: close it and make a new one.
 - adopt: makes a running actor (target) a goblin of this session, under the caps given.
 - free: cuts a goblin (target) loose: it answers to nobody and runs under no policy.
 - send: delivers message to target. To your own goblin it's an instruction; to anyone else it's a request, answered when its run ends. when_busy: steer (default) lands after its current tool call, queue waits for its run to end.
 - resume: reopens a dead or closed actor's session in a new pane, in its workspace added back on the commit it was closed on. peek: its progress so far. list: every actor, or only those every filter given admits (cwd, name, status, under). close: stops a goblin, ends the processes it started and removes its workspace (its commits stay); it stays listed, closed, so it can be resumed.
 Reports and replies arrive as messages on their own: after spawn or send, return control or keep working; never sleep or poll for them.`,
-		promptSnippet: "Command other pi sessions through the dnd daemon: spawn, adopt, free, resume, send, peek, list, close",
+		promptSnippet: "Command other pi sessions through the dnd daemon: spawn, golem, adopt, free, resume, send, peek, list, close",
 		promptGuidelines: [
 			"Use the dnd tool only when the user asks for background or delegated work, directly or through their instructions; a task being big isn't a reason on its own.",
 			"One writer per working copy: goblins that edit files need write: true.",
@@ -161,14 +162,17 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 		],
 		parameters: Type.Object({
 			action: StringEnum(ACTIONS),
-			name: Type.Optional(Type.String({ description: "spawn: the goblin's name, one word, e.g. scout-auth; list: a glob its name matches, e.g. scout-*" })),
+			name: Type.Optional(Type.String({ description: "spawn, golem: the actor's name, one word, e.g. scout-auth; list: a glob its name matches, e.g. scout-*" })),
 			target: Type.Optional(Type.String({ description: "adopt, free, resume, send, peek, close: the actor's name or id" })),
-			task: Type.Optional(Type.String({ description: "spawn: what the goblin should do" })),
+			task: Type.Optional(Type.String({ description: "spawn: what the goblin should do; golem: the standing prompt it runs on every tick" })),
 			message: Type.Optional(Type.String({ description: "send: the message" })),
 			when_busy: Type.Optional(StringEnum(["steer", "queue"] as const, { description: "spawn, send: steer (default) or queue" })),
 			fresh: Type.Optional(Type.Boolean({ description: "spawn: begin with no conversation instead of a fork of this one" })),
 			write: Type.Optional(Type.Boolean({ description: "spawn: give it its own new jj workspace" })),
-			model: Type.Optional(Type.String({ description: "spawn: provider/id[:thinking]" })),
+			model: Type.Optional(Type.String({ description: "spawn, golem: provider/id[:thinking]" })),
+			every: Type.Optional(Type.String({ description: "golem: how often it ticks, e.g. 5m (default)" })),
+			timeout: Type.Optional(Type.String({ description: "golem: how long one tick may run before it's aborted, e.g. 30s (default)" })),
+			until: Type.Optional(Type.String({ description: "golem: how long after it's made it is closed, e.g. 2h (default)" })),
 			force_push: Type.Optional(Type.Boolean({ description: "spawn, adopt: let it rewrite remote branches" })),
 			subagents: Type.Optional(Type.Boolean({ description: "spawn, adopt: let it spawn and adopt" })),
 			tools: Type.Optional(Type.Array(Type.String(), { description: "spawn, adopt: the only tools it may call, by exact name as pi has them (e.g. read, bash)" })),
@@ -184,7 +188,7 @@ Reports and replies arrive as messages on their own: after spawn or send, return
 			);
 			const response = await connection.command(command);
 			if (REGROUPS.has(params.action)) showGoblins();
-			const text = describe(response);
+			const text = describe(response, params.action);
 			return { content: [{ type: "text", text }], details: undefined };
 		},
 	});

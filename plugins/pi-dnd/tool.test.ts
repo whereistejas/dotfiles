@@ -33,6 +33,14 @@ test("each action becomes its command", () => {
 		],
 		[{ action: "list", cwd: "/code", name: " " }, { list: { cwd: "/code" } }],
 		[{ action: "close", target: "goblin-75" }, { close: "goblin-75" }],
+		[
+			{ action: "golem", name: "watch", task: "check the build", model: "anthropic/claude-haiku-5-5:low" },
+			{ golem: { name: "watch", task: "check the build", model: "anthropic/claude-haiku-5-5:low" } },
+		],
+		[
+			{ action: "golem", name: "watch", task: "check the build", model: "anthropic/claude-haiku-5-5", every: "1m", timeout: " 45s ", until: "3h" },
+			{ golem: { name: "watch", task: "check the build", model: "anthropic/claude-haiku-5-5", every: "1m", timeout: "45s", until: "3h" } },
+		],
 	];
 
 	for (const [params, expected] of cases) {
@@ -46,6 +54,12 @@ test("an action missing what it needs fails before anything is forked or sent", 
 		[{ action: "spawn", name: "scout" }, /spawn needs a task/],
 		[{ action: "send", target: "goblin-75" }, /send needs a message/],
 		[{ action: "peek" }, /peek needs a target/],
+		[{ action: "golem", task: "check", model: "a/b" }, /golem needs a name/],
+		[{ action: "golem", name: "watch", model: "a/b" }, /golem needs a task/],
+		[{ action: "golem", name: "watch", task: "check" }, /golem needs a model/],
+		[{ action: "golem", name: "watch", task: "check", model: "a/b", every: "5" }, /every: "5" isn't a duration/],
+		[{ action: "golem", name: "watch", task: "check", model: "a/b", timeout: "0s" }, /timeout: "0s" isn't a duration/],
+		[{ action: "golem", name: "watch", task: "check", model: "a/b", until: "2d" }, /until: "2d" isn't a duration/],
 	];
 
 	for (const [params, expected] of cases) {
@@ -84,9 +98,22 @@ test("a refusal fails the call, and a listing names each actor's parent", () => 
 		supervision: { supervised: { parent: "id-orc", caps: { force_push: false, subagents: false, tools: "all" } } }, status: { dead: { code: 1, tail: [] } },
 	};
 
-	assert.throws(() => describe({ refused: "no actor named nobody" }), /no actor named nobody/);
-	const listing = describe({ actors: [{ ...orc, processes: 0 }, { ...goblin, processes: 0 }] });
+	assert.throws(() => describe({ refused: "no actor named nobody" }, "peek"), /no actor named nobody/);
+	const listing = describe({ actors: [{ ...orc, processes: 0 }, { ...goblin, processes: 0 }] }, "list");
 	assert.match(listing, /^orc .*running.*free.*\/repo/m);
 	assert.match(listing, /^goblin-75 .*dead.*goblin of orc.*\/repo-goblin-75/m);
-	assert.match(describe({ actors: [{ ...goblin, status: "closed", processes: 0 }] }), /^goblin-75 .* closed /m);
+	assert.match(describe({ actors: [{ ...goblin, status: "closed", processes: 0 }] }, "list"), /^goblin-75 .* closed /m);
+});
+
+test("a golem is listed with its maker, and making one is told apart from spawning a goblin", () => {
+	const golem: Actor = {
+		id: "id-watch", name: "watch", session: "/s/watch.jsonl", place: { borrowed: "/repo" }, pane: "rex:block:3",
+		supervision: { golem: { maker: "id-orc", model: "anthropic/claude-haiku-5-5", prompt: "check", timeout: "30s", every: "5m", until: { secs_since_epoch: 7200, nanos_since_epoch: 0 }, next: { secs_since_epoch: 300, nanos_since_epoch: 0 } } },
+		status: "idle",
+	};
+	const orc: Actor = { id: "id-orc", name: "orc", session: "/s/orc.jsonl", place: { borrowed: "/repo" }, pane: "rex:block:1", supervision: "free", status: "running" };
+
+	assert.match(describe({ actors: [{ ...orc, processes: 0 }, { ...golem, processes: 0 }] }, "list"), /^watch .*idle.*golem of orc.*\/repo/m);
+	assert.match(describe({ spawned: "id-watch" }, "golem"), /^Made golem id-watch\..*peek/);
+	assert.match(describe({ spawned: "id-scout" }, "spawn"), /^Spawned id-scout\. Its reports arrive here/);
 });

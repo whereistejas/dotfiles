@@ -1,10 +1,11 @@
 import path from "node:path";
 
-import type { Actor, ActorCommand, Caps, ListFilter, Outgoing, Response } from "./wire.ts";
+import { parseSpan } from "./span.ts";
+import { type Actor, type ActorCommand, type Caps, type GolemTiming, type ListFilter, type Outgoing, parentOf, type Response } from "./wire.ts";
 
 export const TOOL_NAME = "dnd";
 
-export const ACTIONS = ["spawn", "adopt", "free", "resume", "send", "peek", "list", "close"] as const;
+export const ACTIONS = ["spawn", "golem", "adopt", "free", "resume", "send", "peek", "list", "close"] as const;
 
 export interface DndParams {
 	action: (typeof ACTIONS)[number];
@@ -16,6 +17,9 @@ export interface DndParams {
 	fresh?: boolean;
 	write?: boolean;
 	model?: string;
+	every?: string;
+	timeout?: string;
+	until?: string;
 	force_push?: boolean;
 	subagents?: boolean;
 	tools?: string[];
@@ -52,6 +56,13 @@ export function toCommand(params: DndParams, here: Here): ActorCommand {
 			const folder = params.write ? { new_workspace: { from: here.cwd } } : { borrow: here.cwd };
 			return { spawn: { name, context, folder, ...(params.model ? { model: params.model } : {}), task, caps: granted } };
 		}
+		case "golem": {
+			const name = need("name");
+			const task = need("task");
+			const model = params.model?.trim();
+			if (!model) throw new Error("golem needs a model: this session has none, so name one");
+			return { golem: { name, task, model, ...timing(params) } };
+		}
 		case "adopt":
 			return { adopt: { actor: need("target"), caps: caps(params, here.tools) } };
 		case "send": {
@@ -79,6 +90,22 @@ export function listFilter({ cwd, name, status, under }: ListFilter, here: strin
 	return Object.fromEntries(Object.entries(filter).filter(([, value]) => value !== undefined)) as ListFilter;
 }
 
+/** The spans given for a golem, trimmed; the daemon defaults the rest. The daemon drops a connection that sends a span it can't read, so each is checked here. */
+function timing(params: DndParams): GolemTiming {
+	const given: GolemTiming = {};
+	for (const field of ["every", "timeout", "until"] as const) {
+		const span = params[field]?.trim();
+		if (!span) continue;
+		try {
+			parseSpan(span);
+		} catch (error) {
+			throw new Error(`${field}: ${(error as Error).message}`);
+		}
+		given[field] = span;
+	}
+	return given;
+}
+
 /** The caps given. The cap check compares tool names exactly, so a name pi doesn't have, which would leave the goblin refused every call, fails here, with the name it likely meant. */
 function caps(params: DndParams, known: string[]): Caps {
 	const unknown = (params.tools ?? []).filter((tool) => !known.includes(tool));
@@ -97,9 +124,12 @@ function unknownTool(tool: string, known: string[]): string {
 }
 
 /** The daemon's answer as the tool's result. A refusal fails the call. */
-export function describe(response: Response): string {
+export function describe(response: Response, action: DndParams["action"]): string {
 	if (response === "done") return "Done.";
 	if ("refused" in response) throw new Error(`dnd refused: ${response.refused}`);
+	if ("spawned" in response && action === "golem") {
+		return `Made golem ${response.spawned}. Each run of it shows in the transcript as a tick but never reaches you; peek at it for what it found.`;
+	}
 	if ("spawned" in response) return `Spawned ${response.spawned}. Its reports arrive here as messages; don't wait for them.`;
 	if ("progress" in response) return response.progress;
 	if (response.actors.length === 0) return "No actors.";
@@ -113,8 +143,9 @@ function listing(actor: Actor, names: Map<string, string>): string {
 		typeof actor.status === "string"
 			? actor.status
 			: `dead (${actor.status.dead.code === null ? "killed" : `exit ${actor.status.dead.code}`})`;
-	const supervision =
-		actor.supervision === "free" ? "free" : `goblin of ${names.get(actor.supervision.supervised.parent) ?? actor.supervision.supervised.parent}`;
+	const parent = parentOf(actor.supervision);
+	const kind = typeof actor.supervision === "object" && "golem" in actor.supervision ? "golem" : "goblin";
+	const supervision = parent === undefined ? "free" : `${kind} of ${names.get(parent) ?? parent}`;
 	const place = "borrowed" in actor.place ? actor.place.borrowed : `${actor.place.owned.dir} (workspace of ${actor.place.owned.source})`;
 	return `${actor.name} ${actor.id}  ${status}  ${supervision}  ${place}  ${actor.pane}`;
 }
