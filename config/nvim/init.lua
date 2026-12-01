@@ -152,7 +152,11 @@ vim.pack.add({
 })
 
 -- jumanji (jj UI) — local checkout, loaded straight from the working copy.
-vim.opt.rtp:prepend(vim.fn.expand("~/build/dotfiles/plugins/jumanji.nvim"))
+vim.opt.rtp:prepend(vim.fs.joinpath(
+	vim.fs.dirname(vim.fs.dirname(vim.uv.fs_realpath(vim.fn.stdpath("config")))),
+	"plugins",
+	"jumanji.nvim"
+))
 
 -- Statusline — nvim's default, plus the jj workspace (unless default) and change
 -- id of the window's repo: the file's, else the cwd's.
