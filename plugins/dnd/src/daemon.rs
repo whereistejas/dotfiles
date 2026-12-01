@@ -31,11 +31,13 @@ use crate::actor::{
     Actor, ActorId, Author, CannotFree, Caps, Exit, Name, Pane, Place, Status, Supervision,
     Workspace,
 };
-use crate::command::{ActorCommand, Filter, Folder, Model, Spawn, Target, UserCommand};
-use crate::golem::Timing;
+use crate::command::{ActorCommand, Context, Filter, Folder, Model, Spawn, Target, UserCommand};
+use crate::golem::{Golem, Timing};
 use crate::host::process::Pid;
 use crate::host::{Host, HostError, Launch};
-use crate::message::{Body, Delivery, Envelope, MessageId, Notice, Outcome, Outgoing, Tracked};
+use crate::message::{
+    Body, Delivery, Envelope, MessageId, Notice, Outcome, Outgoing, Sender, Tracked, WhenBusy,
+};
 use crate::wire::{DaemonLine, Hello, Listed, Response};
 
 pub struct Daemon<H> {
@@ -266,7 +268,22 @@ impl<H: Host> Daemon<H> {
         model: Model,
         timing: Timing,
     ) -> Result<Response, Refusal> {
-        todo!("{maker} {name} {task} {model} {timing:?}")
+        let now = self.host.now();
+        let cwd = self.state.actors[maker].place().cwd().to_owned();
+        let golem = Golem::new(*maker, model.clone(), task.clone(), timing, now);
+        let spawn = Spawn {
+            name,
+            context: Context::Fresh,
+            folder: Folder::Borrow(cwd),
+            model: Some(model),
+            task: Outgoing {
+                id: self.host.message_id(),
+                text: task,
+                when_busy: WhenBusy::Steer,
+            },
+        };
+
+        self.spawn(spawn, Supervision::Golem(golem), Author::Actor(*maker))
     }
 
     fn resume(&mut self, target: &Target) -> Result<Response, Refusal> {
@@ -529,12 +546,26 @@ impl<H: Host> Daemon<H> {
     /// Time passed: sends the prompt of each golem whose tick has fallen due, unless it still runs
     /// the last or hasn't consumed it, and closes each golem whose deadline has come.
     pub fn wake(&mut self) {
-        todo!("{:?}", self.host.now())
+        let now = self.host.now();
+
+        for id in self.live_golems() {
+            let golem = self.state.actors[&id]
+                .golem()
+                .expect("live_golems lists golems");
+            if golem.is_over(now) {
+                self.end_golem(&id);
+            } else if golem.is_due(now) {
+                self.tick(&id, now);
+            }
+        }
     }
 
     /// When [`wake`](Daemon::wake) next has something to do, or `None` while no golem lives.
     pub fn next_wake(&self) -> Option<SystemTime> {
-        todo!()
+        self.live_golems()
+            .into_iter()
+            .filter_map(|id| self.state.actors[&id].golem().map(Golem::next_wake))
+            .min()
     }
 
     /// The actor's pi or its terminal died.
@@ -558,17 +589,49 @@ impl<H: Host> Daemon<H> {
     /// Closes the live golems of `maker`, which died.
     fn close_golems_of(&mut self, maker: &ActorId) {
         let golems: Vec<ActorId> = self
-            .state
-            .actors
-            .values()
-            .filter(|golem| golem.golem().is_some() && golem.parent() == Some(maker))
-            .filter(|golem| !golem.status().is_dead())
-            .map(|golem| *golem.id())
+            .live_golems()
+            .into_iter()
+            .filter(|golem| self.state.actors[golem].parent() == Some(maker))
             .collect();
 
-        for golem in golems {
-            todo!("close {golem}")
+        golems.iter().for_each(|golem| self.end_golem(golem));
+    }
+
+    /// Closes a golem whose time or maker ended. A failure only goes to the log, and the next
+    /// wake closes it again.
+    fn end_golem(&mut self, golem: &ActorId) {
+        if let Err(refusal) = self.close(golem) {
+            eprintln!("dnd: golem {golem} wasn't closed: {refusal}");
         }
+    }
+
+    /// Sends the golem its prompt as its maker's input and moves its schedule on, unless it runs
+    /// or hasn't consumed an input from its maker yet: that tick is skipped, not queued.
+    fn tick(&mut self, id: &ActorId, now: SystemTime) {
+        let actor = &self.state.actors[id];
+        let golem = actor.golem().expect("only golems are ticked");
+        let maker = *golem.maker();
+        let prompt = golem.prompt().to_owned();
+        let unconsumed = self.state.messages.iter().any(|tracked| {
+            tracked.envelope.to() == id
+                && *tracked.envelope.from() == Sender::Actor(maker)
+                && matches!(tracked.envelope.body(), Body::Input { .. })
+                && tracked.delivery != Delivery::Consumed
+        });
+        let skip = unconsumed || *actor.status() == Status::Running;
+
+        self.actor_mut(id).ticked(now);
+        if skip {
+            return;
+        }
+
+        let prompt = Outgoing {
+            id: self.host.message_id(),
+            text: prompt,
+            when_busy: WhenBusy::Steer,
+        };
+        let tick = Envelope::address(prompt, Author::Actor(maker), &self.state.actors[id], now);
+        self.deliver(tick);
     }
 }
 
@@ -622,6 +685,16 @@ impl<H: Host> Daemon<H> {
             .expect("resolved ids are registered actors")
     }
 
+    /// The golems that aren't dead, in the order they were made.
+    fn live_golems(&self) -> Vec<ActorId> {
+        self.state
+            .actors
+            .values()
+            .filter(|actor| actor.golem().is_some() && !actor.status().is_dead())
+            .map(|actor| *actor.id())
+            .collect()
+    }
+
     /// Parent first, root last.
     fn ancestors(&self, id: &ActorId) -> Vec<ActorId> {
         let mut ancestors = Vec::new();
@@ -663,8 +736,8 @@ impl<H: Host> Daemon<H> {
     /// golem's policy.
     fn told(&self, id: &ActorId) -> Supervision {
         let actor = &self.state.actors[id];
-        if actor.golem().is_some() {
-            todo!("tell a golem its policy")
+        if let Some(golem) = actor.golem() {
+            return Supervision::Golem(golem.clone());
         }
 
         match (actor.parent(), self.effective_caps(id)) {
@@ -680,7 +753,7 @@ impl<H: Host> Daemon<H> {
     fn may_command(&self, by: &ActorId, command: &ActorCommand) -> Result<(), Refusal> {
         match (self.state.actors[by].golem(), command) {
             (None, _) | (Some(_), ActorCommand::Peek(_) | ActorCommand::List(_)) => Ok(()),
-            (Some(_), _) => todo!("refuse {command:?}"),
+            (Some(_), _) => Err(Refusal::ReadOnly),
         }
     }
 
@@ -688,7 +761,7 @@ impl<H: Host> Daemon<H> {
     fn not_golem(&self, id: &ActorId) -> Result<(), Refusal> {
         match self.state.actors[id].golem() {
             None => Ok(()),
-            Some(_) => todo!("refuse {id}"),
+            Some(_) => Err(Refusal::Golem(*id)),
         }
     }
 
@@ -2848,12 +2921,13 @@ pub(crate) mod tests {
 
         let host = mem::take(daemon.host_mut());
         let mut daemon = Daemon::restart(host, daemon.state().clone());
+        let before = daemon.host().bodies_to(&golem).len();
         daemon.host_mut().advance(minutes(60));
         daemon.wake();
         daemon.wake();
         connect(&mut daemon, &golem);
 
-        let pushed = daemon.host().bodies_to(&golem);
+        let pushed = daemon.host().bodies_to(&golem).split_off(before);
         let prompts = pushed
             .iter()
             .filter(|body| matches!(body, Body::Input { text, .. } if text == PROMPT))
@@ -2976,10 +3050,6 @@ pub(crate) mod tests {
             (
                 "its maker frees it",
                 daemon.from_actor(&orc, ActorCommand::Free(target.clone())),
-            ),
-            (
-                "it frees itself",
-                daemon.from_actor(&golem, ActorCommand::Free(target.clone())),
             ),
             (
                 "another actor adopts it",

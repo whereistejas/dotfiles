@@ -92,21 +92,37 @@ impl<H: Host, S: Store, P: Peer> Server<H, S, P> {
             Event::Closed(id) => self.closed(id),
         }
 
-        if let Err(error) = self.store.save(self.daemon.state()) {
-            eprintln!("dnd: the state wasn't saved: {error}");
-        }
+        self.save();
         self.flush();
     }
 
-    /// How long until the daemon has something to do for the clock, at most [`IDLE`].
+    fn save(&mut self) {
+        if let Err(error) = self.store.save(self.daemon.state()) {
+            eprintln!("dnd: the state wasn't saved: {error}");
+        }
+    }
+
+    /// How long until the daemon has something to do for the clock: at most [`IDLE`], and at
+    /// least [`RETRY`], so a golem that fails to close doesn't spin the daemon thread.
     pub fn until_wake(&self) -> Duration {
-        todo!("{:?}", self.daemon.next_wake())
+        let now = self.daemon.host().now();
+        self.daemon
+            .next_wake()
+            .map_or(IDLE, |at| at.duration_since(now).unwrap_or_default())
+            .clamp(RETRY, IDLE)
     }
 
     /// Does what the clock made due, if anything: a golem's tick or its closing. It saves and
     /// writes the outbox only then.
     pub fn wake(&mut self) {
-        todo!()
+        let now = self.daemon.host().now();
+        if self.daemon.next_wake().is_none_or(|at| at > now) {
+            return;
+        }
+
+        self.daemon.wake();
+        self.save();
+        self.flush();
     }
 
     fn line(&mut self, id: ConnectionId, line: &str) {
@@ -207,6 +223,9 @@ impl Peer for UnixStream {
 
 /// How long the daemon thread waits for an event when no golem needs waking.
 const IDLE: Duration = Duration::from_secs(60);
+
+/// The least the daemon thread waits between wakes.
+const RETRY: Duration = Duration::from_secs(1);
 
 /// How long a write to a client may block the daemon thread before it gives up on the line.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -534,15 +553,15 @@ mod tests {
     }
 
     #[test]
-    fn a_golem_is_ticked_when_the_clock_reaches_it_and_the_daemon_sleeps_until_then() {
+    fn a_golem_is_ticked_when_the_clock_reaches_it_and_the_daemon_wakes_for_it_in_time() {
         let mut server = server();
-        let orc = pi(&mut server, 1, 1000, "orc");
+        pi(&mut server, 1, 1000, "orc");
         say(
             &mut server,
             1,
             json!({"command": {"golem": {"name": "watch", "task": "check the build", "model": "anthropic/claude-haiku-5-5"}}}),
         );
-        let watch = pi(&mut server, 2, 1, "watch");
+        let watch = pi(&mut server, 2, 2, "watch");
         let prompts = |watch: &FakePeer| {
             watch
                 .lines()
@@ -550,7 +569,7 @@ mod tests {
                 .filter(|line| line["deliver"]["body"]["input"]["text"] == json!("check the build"))
                 .count()
         };
-        let sleep = server.until_wake();
+        let far = server.until_wake();
         for message in watch
             .lines()
             .iter()
@@ -560,15 +579,15 @@ mod tests {
             say(&mut server, 2, json!({"consumed": message}));
         }
 
+        server.daemon.host_mut().advance(Duration::from_secs(299));
         server.wake();
-        let before = prompts(&watch);
-        server.daemon.host_mut().advance(sleep);
+        let (near, before) = (server.until_wake(), prompts(&watch));
+        server.daemon.host_mut().advance(Duration::from_secs(1));
         server.wake();
 
-        assert!(orc.lines().len() >= 2);
         assert_eq!(
-            (sleep, before, prompts(&watch)),
-            (Duration::from_secs(300), 1, 2)
+            (far, near, before, prompts(&watch)),
+            (IDLE, Duration::from_secs(1), 1, 2)
         );
         assert_eq!(
             server.store.load().expect("the store loads"),

@@ -33,7 +33,12 @@ stderr.
   and `?`), `status` (`live`, `running`, `idle`, `dead`) and `under` (an actor's subtree).
 - A golem is the third kind of actor: a read-only pi with a locked model that runs one prompt
   on a schedule the daemon keeps, until its deadline or its maker's end. Its design is in
-  `../pi-dnd/SPEC.md` under Golems.
+  `../pi-dnd/SPEC.md` under Golems. Its data is `Supervision::Golem` (`src/golem.rs`: maker,
+  model, prompt and schedule, saved with the actor), and its parent is its maker, so the maker's
+  `close` and `list --under` reach it. The daemon's clock is the host's: `Daemon::wake` ticks
+  the golems that fell due and closes those past their deadline, and `serve` calls
+  `Server::wake` when `Server::until_wake` has passed, so a quiet daemon sleeps (at most 60 s,
+  at least 1 s). A golem's settle goes to its maker as `Body::Tick`, and its death tells nobody.
 - Rex gives a pane the Rex server's environment, not the daemon's, so a launched pi gets
   `DND_SOCKET` and each variable in `PASSED` (`src/main.rs`) the daemon has, such as
   `NODE_EXTRA_CA_CERTS`. Set them in `~/.config/dnd/env`, or start a foreground daemon from a
@@ -51,7 +56,8 @@ its end.
   they need, with `todo!()` bodies, and every new test fails at a `todo!()`. The second holds the
   implementation.
 - `Daemon` reaches the world only through `Host`. Its tests use `FakeHost` in `daemon.rs`,
-  which records the calls, and assert on those.
+  which records the calls, and assert on those. Its clock stands at the epoch until a test
+  `advance`s it, which is how the golem tests make a tick fall due.
 - `Host`, `Store` and `Terminals` are ports with adapters, so a new backend (a database) is a
   new adapter, not a change to `Daemon`. A pane is a Rex block, and Rex is the only terminal:
   another one would change `Pane` too, not just add an adapter. Every `Store` adapter runs

@@ -143,7 +143,7 @@ impl Envelope {
     pub fn report(id: MessageId, from: &Actor, outcome: Outcome, at: SystemTime) -> Option<Self> {
         let parent = *from.parent()?;
         let body = match from.supervision() {
-            Supervision::Golem(_) => todo!("a tick of {outcome:?}"),
+            Supervision::Golem(_) => Body::Tick(outcome),
             Supervision::Free | Supervision::Supervised { .. } => Body::Report(outcome),
         };
         Some(Self {
@@ -158,10 +158,10 @@ impl Envelope {
 
     /// `None` for a free actor, and for a golem: its death tells its maker nothing.
     pub fn down(id: MessageId, dead: &Actor, exit: Exit, at: SystemTime) -> Option<Self> {
-        let parent = *dead.parent()?;
         if dead.golem().is_some() {
-            todo!("tell a golem's maker nothing")
+            return None;
         }
+        let parent = *dead.parent()?;
         let body = Body::Down {
             actor: *dead.id(),
             exit,

@@ -35,14 +35,32 @@ impl FromStr for Span {
     type Err = SpanError;
 
     fn from_str(span: &str) -> Result<Self, Self::Err> {
-        todo!("parse {span:?}")
+        let invalid = || SpanError(span.to_owned());
+        let (number, seconds) = [("s", 1), ("m", 60), ("h", 3600)]
+            .into_iter()
+            .find_map(|(unit, seconds)| Some((span.strip_suffix(unit)?, seconds)))
+            .ok_or_else(invalid)?;
+        if !number.bytes().all(|digit| digit.is_ascii_digit()) {
+            return Err(invalid());
+        }
+
+        // A u32 keeps every deadline within what a SystemTime holds.
+        match number.parse::<u32>() {
+            Ok(0) | Err(_) => Err(invalid()),
+            Ok(number) => Ok(Self(Duration::from_secs(u64::from(number) * seconds))),
+        }
     }
 }
 
 /// The largest unit that divides it whole: `120s` writes as `2m`.
 impl Display for Span {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        todo!("write {:?}", f.width())
+        let seconds = self.0.as_secs();
+        match (seconds % 3600, seconds % 60) {
+            (0, _) => write!(f, "{}h", seconds / 3600),
+            (_, 0) => write!(f, "{}m", seconds / 60),
+            _ => write!(f, "{seconds}s"),
+        }
     }
 }
 
@@ -89,7 +107,11 @@ pub struct Timing {
 
 impl Default for Timing {
     fn default() -> Self {
-        todo!("5m, 30s and 2h")
+        Self {
+            every: Span(Duration::from_secs(5 * 60)),
+            timeout: Span(Duration::from_secs(30)),
+            until: Span(Duration::from_secs(2 * 3600)),
+        }
     }
 }
 
@@ -118,7 +140,15 @@ impl Golem {
         timing: Timing,
         now: SystemTime,
     ) -> Self {
-        todo!("{maker} {model} {prompt} {timing:?} {now:?}")
+        Self {
+            maker,
+            model,
+            prompt,
+            timeout: timing.timeout,
+            every: timing.every,
+            until: now + timing.until.as_duration(),
+            next: now + timing.every.as_duration(),
+        }
     }
 
     pub fn maker(&self) -> &ActorId {
@@ -138,24 +168,24 @@ impl Golem {
     }
 
     pub fn is_due(&self, now: SystemTime) -> bool {
-        todo!("{now:?}")
+        now >= self.next
     }
 
     /// Whether the daemon closes it: its deadline has come.
     pub fn is_over(&self, now: SystemTime) -> bool {
-        todo!("{now:?}")
+        now >= self.until
     }
 
     /// A tick fell due at `now`, whether it was sent or skipped: the next is `every` from now, so
     /// a daemon that was down sends one tick, not each it missed.
     pub fn ticked(&mut self, now: SystemTime) {
-        todo!("{now:?}")
+        self.next = now + self.every.as_duration();
     }
 
     /// When the daemon next has something to do for it: its next tick, or its deadline if that
     /// comes first.
     pub fn next_wake(&self) -> SystemTime {
-        todo!()
+        self.next.min(self.until)
     }
 }
 

@@ -77,7 +77,8 @@ fn command<'de, D: Deserializer<'de>, C: DeserializeOwned>(deserializer: D) -> R
 pub enum DaemonLine {
     Deliver(Envelope),
     /// On connect, and whenever the actor's parent or effective caps change. The caps are the
-    /// effective ones; the policy hook follows them from the next tool call.
+    /// effective ones; the policy hook follows them from the next tool call. A golem is told its
+    /// maker, model and timeout, with the rest of its [`Golem`](crate::golem::Golem).
     Supervision(Supervision),
     /// On connect, when another actor already had the name the pi asked for. pi takes it as its
     /// session name.
