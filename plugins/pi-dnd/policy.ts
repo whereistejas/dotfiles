@@ -15,7 +15,9 @@ export interface PolicyContext {
 	allowRemote?: boolean;
 }
 
-const READ_TOOLS = new Set(["read", "grep", "find", "ls", "ffgrep", "fffind", "codemode", "tool_search"]);
+/** pi's read tools, which it doesn't mark read-only. */
+const READ_ONLY_TOOLS = ["read", "grep", "find", "ls", "ffgrep", "fffind", "tool_search"];
+const READ_TOOLS = new Set([...READ_ONLY_TOOLS, "codemode"]);
 const WRITE_TOOLS = new Set(["write", "edit"]);
 
 const REMOTE_SHELLS = new Set(["ssh", "scp", "sftp", "mosh", "telnet", "ftp", "nc", "ncat", "socat", "sudo", "doas"]);
@@ -44,7 +46,8 @@ export const TEMP_ROOTS = ["/tmp", "/private/tmp", fs.realpathSync(os.tmpdir())]
 /**
  * Why a tool call must be blocked under `supervision`, if it must. A free actor runs under no policy. A supervised one
  * works under the base policy, which allows committing, pushing and MR writes, and writing only inside jj working
- * copies and temporary folders, and gets only what its effective caps add.
+ * copies and temporary folders, and gets only what its effective caps add. A golem works under a policy of its own,
+ * which no caps widen: read-only tools, and of `dnd` only `peek` and `list`.
  */
 export async function blockReason(
 	supervision: Supervision,
@@ -54,6 +57,7 @@ export async function blockReason(
 	run: Runner,
 ): Promise<string | undefined> {
 	if (supervision === "free") return undefined;
+	if ("golem" in supervision) return golemBlock(toolName, input, ctx.readOnlyTools);
 	const { caps } = supervision.supervised;
 
 	if (caps.tools !== "all" && !caps.tools.only.includes(toolName)) {
@@ -69,6 +73,22 @@ export async function blockReason(
 	const base = checkToolCall(toolName, input, { ...ctx, allowRemote: true });
 	if (base || toolName !== "bash" || caps.force_push) return base;
 	return forcedPush(String(input.command ?? ""), ctx.cwd, run);
+}
+
+const GOLEM_DND_ACTIONS = new Set(["peek", "list"]);
+
+/** The tools a golem keeps: the ones pi marks read-only, pi's own read tools, and `dnd`, which its policy holds to `peek` and `list`. */
+export function golemTools(tools: { name: string; annotations?: { readOnlyHint?: boolean } }[]): string[] {
+	const readOnly = tools.filter((tool) => READ_ONLY_TOOLS.includes(tool.name) || tool.annotations?.readOnlyHint);
+	return [...readOnly.map((tool) => tool.name), TOOL_NAME];
+}
+
+function golemBlock(toolName: string, input: Record<string, unknown>, readOnlyTools: Set<string>): string | undefined {
+	if (toolName === TOOL_NAME) {
+		const action = String(input.action ?? "");
+		return GOLEM_DND_ACTIONS.has(action) ? undefined : `a golem may only peek and list with dnd, not ${action ? `dnd ${action}` : "act"}`;
+	}
+	return READ_ONLY_TOOLS.includes(toolName) || readOnlyTools.has(toolName) ? undefined : `${toolName} isn't read-only`;
 }
 
 /**

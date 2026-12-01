@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { blockReason, checkToolCall, forcedGitPush, forcedJjPush, type PolicyContext, type Runner } from "./policy.ts";
+import { blockReason, checkToolCall, forcedGitPush, forcedJjPush, golemTools, type PolicyContext, type Runner } from "./policy.ts";
 import type { Caps, Supervision } from "./wire.ts";
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-dnd-policy-")));
@@ -167,3 +167,50 @@ test("a jj dry run is forced when it moves a bookmark sideways or backwards, del
 });
 
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+const GOLEM: Supervision = {
+	golem: { maker: ORC, model: "anthropic/claude-haiku-5-5", prompt: "check", timeout: "30s", every: "5m", until: { secs_since_epoch: 7200, nanos_since_epoch: 0 }, next: { secs_since_epoch: 300, nanos_since_epoch: 0 } },
+};
+
+test("a golem calls only the tools pi marks read-only, and of dnd only peek and list", async () => {
+	const readOnly = { ...ctx, readOnlyTools: new Set(["mcp__docs__search"]) };
+	const cases: [string, Record<string, unknown>, boolean][] = [
+		["read", { path: "a.txt" }, false],
+		["ffgrep", { pattern: "x" }, false],
+		["mcp__docs__search", {}, false],
+		["dnd", { action: "peek", target: "scout" }, false],
+		["dnd", { action: "list" }, false],
+		["dnd", { action: "send", target: "scout", message: "hi" }, true],
+		["dnd", { action: "golem", name: "g", task: "t" }, true],
+		["dnd", { action: "spawn", name: "g", task: "t" }, true],
+		["dnd", {}, true],
+		["bash", { command: "ls" }, true],
+		["write", { path: path.join(own, "a.txt") }, true],
+		["edit", { path: path.join(own, "a.txt") }, true],
+		["codemode", { script: "1" }, true],
+		["mcp__docs__delete", {}, true],
+	];
+
+	for (const [tool, input, blocked] of cases) {
+		const reason = await blockReason(GOLEM, tool, input, readOnly, dryRuns().run);
+		assert.deepEqual([tool, input, reason !== undefined], [tool, input, blocked]);
+	}
+	assert.match((await blockReason(GOLEM, "bash", { command: "ls" }, readOnly, dryRuns().run)) ?? "", /bash isn't read-only/);
+	assert.match((await blockReason(GOLEM, "dnd", { action: "send" }, readOnly, dryRuns().run)) ?? "", /dnd send/);
+});
+
+test("a golem is left with the tools pi marks read-only, pi's own read tools and dnd", () => {
+	const all = [
+		{ name: "read" },
+		{ name: "bash" },
+		{ name: "write" },
+		{ name: "dnd" },
+		{ name: "codemode" },
+		{ name: "ffgrep" },
+		{ name: "mcp__docs__search", annotations: { readOnlyHint: true } },
+		{ name: "mcp__docs__delete", annotations: { destructiveHint: true } },
+		{ name: "mcp__docs__peek", annotations: { readOnlyHint: false } },
+	];
+
+	assert.deepEqual(golemTools(all), ["read", "ffgrep", "mcp__docs__search", "dnd"]);
+});

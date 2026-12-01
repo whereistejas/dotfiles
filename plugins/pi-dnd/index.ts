@@ -11,10 +11,11 @@ import { renderDelivered, renderTick } from "./card.ts";
 import { Connection, type Pushed, userCommand } from "./connection.ts";
 import { FOREST_TYPE, footerStatus, forestLines, type Row, type Tone } from "./forest.ts";
 import { forkSession } from "./fork.ts";
+import { golemOf, holdsModel, lockedModel, timeoutMs } from "./golem.ts";
 import { actorName, paneOf } from "./hello.ts";
 import { type Delivered, Inbox, MESSAGE_TAG, MESSAGE_TYPE, NOTICE_TAG, NOTICE_TYPE, REPORT_TAG, TICK_TYPE } from "./inbox.ts";
 import { type Entry, lastAnswer, outcome } from "./outcome.ts";
-import { blockReason, type Runner, TEMP_ROOTS } from "./policy.ts";
+import { blockReason, golemTools, type Runner, TEMP_ROOTS } from "./policy.ts";
 import { runSubcommand } from "./slash.ts";
 import { summaryOf } from "./summary.ts";
 import { ACTIONS, describe, TOOL_NAME, toCommand } from "./tool.ts";
@@ -49,6 +50,8 @@ export default function (pi: ExtensionAPI) {
 	let me: ActorId | undefined;
 	let ui: ExtensionContext["ui"] | undefined;
 	let statusTimer: NodeJS.Timeout | undefined;
+	/** Aborts a golem's run that lasts its timeout, from its first `agent_start` until it settles. */
+	let runTimer: NodeJS.Timeout | undefined;
 
 	pi.on("session_start", (_event, ctx) => {
 		const actor = ctx.sessionManager.getSessionId();
@@ -81,6 +84,8 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => {
 		connection?.stop();
 		clearInterval(statusTimer);
+		clearTimeout(runTimer);
+		runTimer = undefined;
 		connection = inbox = me = ui = statusTimer = undefined;
 		supervision = "free";
 	});
@@ -93,6 +98,7 @@ export default function (pi: ExtensionAPI) {
 		} else if ("supervision" in line) {
 			supervision = line.supervision;
 			pi.events.emit(SUPERVISION, supervision);
+			if (golemOf(supervision)) pi.setActiveTools(golemTools(pi.getAllTools()));
 		} else if (line.renamed !== pi.getSessionName()) pi.setSessionName(line.renamed);
 	}
 
@@ -124,9 +130,15 @@ export default function (pi: ExtensionAPI) {
 	pi.registerEntryRenderer(TICK_TYPE, renderTick);
 
 	// A run lasts until `agent_settled`, not `agent_end`: pi may go on with a retry or a queued message.
-	pi.on("agent_start", () => connection?.send("started"));
+	pi.on("agent_start", (_event, ctx) => {
+		connection?.send("started");
+		const golem = golemOf(supervision);
+		if (golem) runTimer ??= setTimeout(() => ctx.abort(), timeoutMs(golem));
+	});
 
 	pi.on("agent_settled", (event, ctx) => {
+		clearTimeout(runTimer);
+		runTimer = undefined;
 		const branch = branchOf(ctx);
 		const transcript = ctx.sessionManager.getSessionFile();
 		if (transcript) connection?.send({ settled: outcome(branch, before, event.aborted, transcript) });
@@ -138,7 +150,18 @@ export default function (pi: ExtensionAPI) {
 		const readOnlyTools = new Set(pi.getAllTools().filter((t) => t.annotations?.readOnlyHint).map((t) => t.name));
 		const context = { cwd: ctx.cwd, writeRoots: TEMP_ROOTS, readOnlyTools };
 		const reason = await blockReason(supervision, event.toolName, event.input, context, run);
-		if (reason) return { block: true, reason: `Blocked by your caps as a goblin: ${reason}. Note it in your report instead.` };
+		if (!reason) return;
+		return { block: true, reason: golemOf(supervision) ? `Blocked: a golem is read-only: ${reason}.` : `Blocked by your caps as a goblin: ${reason}. Note it in your report instead.` };
+	});
+
+	// A golem's model is locked for its life: whatever changes it, it goes back.
+	pi.on("model_select", async (event, ctx) => {
+		const golem = golemOf(supervision);
+		if (!golem || holdsModel(golem.model, event.model)) return;
+		const { provider, id } = lockedModel(golem.model);
+		const locked = ctx.modelRegistry.find(provider, id);
+		const restored = locked !== undefined && (await pi.setModel(locked));
+		ctx.ui.notify(restored ? `A golem's model is locked to ${golem.model}; it was set back.` : `A golem's model is locked to ${golem.model}, but it couldn't be set back.`, restored ? "warning" : "error");
 	});
 
 	pi.registerTool({
