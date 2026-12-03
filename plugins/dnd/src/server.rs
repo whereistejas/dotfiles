@@ -283,17 +283,20 @@ fn accept(listener: &UnixListener, events: &Sender<Event<UnixStream>>) {
 mod tests {
     use std::cell::RefCell;
     use std::io;
+    use std::path::PathBuf;
     use std::rc::Rc;
     use std::time::Duration;
 
     use serde_json::{Value, json};
 
-    use crate::actor::{Exit, Status};
+    use crate::actor::{Caps, Exit, Status};
+    use crate::command::{ActorCommand, Context, Folder, Spawn};
     use crate::daemon::Daemon;
     use crate::daemon::tests::FakeHost;
+    use crate::message::{MessageId, Outgoing, WhenBusy};
     use crate::store::Store;
     use crate::store::sqlite::SqliteStore;
-    use crate::test_helpers::id;
+    use crate::test_helpers::{id, name};
 
     use super::{ConnectionId, Event, IDLE, Peer, Server};
 
@@ -472,6 +475,61 @@ mod tests {
         server.handle(Event::Closed(ConnectionId(1)));
 
         assert_eq!(status(&server, 1), Some(Status::Idle));
+    }
+
+    #[test]
+    fn a_pi_that_said_hello_twice_exits_once_whichever_connection_closes_first() {
+        let exit = Status::Dead(Exit {
+            code: None,
+            tail: Vec::new(),
+        });
+        let cases = [
+            ("the old one first", [1, 2], (Status::Idle, 0)),
+            ("the newer one first", [2, 1], (exit.clone(), 1)),
+        ];
+
+        for (case, closing, after_first) in cases {
+            let mut server = server();
+            let orc = pi(&mut server, 0, 1000, "orc");
+            let spawn = Spawn {
+                name: name("goblin"),
+                context: Context::Fresh,
+                folder: Folder::Borrow(PathBuf::from("/repo")),
+                model: None,
+                task: Outgoing {
+                    id: MessageId::new("task"),
+                    text: "do it".to_owned(),
+                    when_busy: WhenBusy::Steer,
+                },
+            };
+            let command = ActorCommand::Spawn {
+                spawn,
+                caps: Caps::default(),
+            };
+            server
+                .daemon
+                .from_actor(&id(1000), command)
+                .expect("the orc spawns a goblin");
+            pi(&mut server, 1, 1, "goblin");
+            pi(&mut server, 2, 1, "goblin");
+            let observed = |server: &TestServer| {
+                let downs = orc
+                    .lines()
+                    .iter()
+                    .filter(|line| line.to_string().contains(r#""down":"#))
+                    .count();
+                (status(server, 1).expect("the goblin is registered"), downs)
+            };
+
+            server.handle(Event::Closed(ConnectionId(closing[0])));
+            let first = observed(&server);
+            server.handle(Event::Closed(ConnectionId(closing[1])));
+
+            assert_eq!(
+                (case, first, observed(&server)),
+                (case, after_first, (exit.clone(), 1))
+            );
+        }
     }
 
     #[test]
