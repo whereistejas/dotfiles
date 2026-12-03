@@ -517,51 +517,47 @@ mod tests {
     }
 
     #[test]
-    fn peek_keeps_only_the_last_six_messages() {
-        let scratch = Scratch::new();
+    fn peek_shows_only_the_last_six_messages_shortened_or_says_there_are_none() {
         let ids: Vec<String> = (0..9).map(|n| format!("u{n}")).collect();
-        let mut session = vec![header()];
+        let mut long_chain = vec![header()];
         for (n, id) in ids.iter().enumerate() {
             let parent = n.checked_sub(1).map(|previous| ids[previous].as_str());
-            session.push(message(
+            long_chain.push(message(
                 id,
                 parent,
                 json!({"role": "user", "content": format!("message {n}")}),
             ));
         }
-        let file = write(&scratch.path().join("s.jsonl"), &session);
+        let long_text = "word ".repeat(100);
 
-        assert_eq!(
-            peek(&file).expect("the session reads"),
-            (3..9)
-                .map(|n| format!("user: message {n}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-    }
+        let cases = [
+            (
+                "more than six messages",
+                long_chain,
+                (3..9)
+                    .map(|n| format!("user: message {n}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            (
+                "a long text",
+                vec![
+                    header(),
+                    message("u1", None, json!({"role": "user", "content": long_text})),
+                ],
+                format!("user: {}…", &"word ".repeat(60)[..299]),
+            ),
+            ("no messages", vec![header()], "no messages yet".to_owned()),
+        ];
 
-    #[test]
-    fn peek_shortens_long_texts() {
-        let scratch = Scratch::new();
-        let long = "word ".repeat(100);
-        let file = write(
-            &scratch.path().join("s.jsonl"),
-            &[
-                header(),
-                message("u1", None, json!({"role": "user", "content": long})),
-            ],
-        );
+        for (case, session, expected) in cases {
+            let scratch = Scratch::new();
+            let file = write(&scratch.path().join("s.jsonl"), &session);
 
-        let peeked = peek(&file).expect("the session reads");
-        let expected = format!("user: {}…", &"word ".repeat(60)[..299]);
-        assert_eq!(peeked, expected);
-    }
-
-    #[test]
-    fn peek_says_so_when_a_session_has_no_messages_yet() {
-        let scratch = Scratch::new();
-        let file = write(&scratch.path().join("s.jsonl"), &[header()]);
-
-        assert_eq!(peek(&file).expect("the session reads"), "no messages yet");
+            assert_eq!(
+                (case, peek(&file).expect("the session reads")),
+                (case, expected)
+            );
+        }
     }
 }

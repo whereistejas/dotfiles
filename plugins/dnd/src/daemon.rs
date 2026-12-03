@@ -1459,28 +1459,28 @@ pub(crate) mod tests {
     #[test]
     fn a_spawn_in_a_new_workspace_owns_it_and_a_borrow_does_not() {
         let mut daemon = new_daemon();
-
-        let owned = start(&mut daemon, "owner", new_workspace()).expect("the start succeeds");
-        let borrowed = start(
-            &mut daemon,
-            "borrower",
-            Folder::Borrow(PathBuf::from("/code/repo")),
-        )
-        .expect("the start succeeds");
-
         let workspace = Workspace {
             dir: PathBuf::from("/code/repo-owner"),
             source: PathBuf::from("/code/repo"),
             removed: None,
         };
-        assert_eq!(
-            find(&mut daemon, &owned).expect("listed").place(),
-            &Place::Owned(workspace)
-        );
-        assert_eq!(
-            find(&mut daemon, &borrowed).expect("listed").place(),
-            &Place::Borrowed(PathBuf::from("/code/repo"))
-        );
+
+        let cases = [
+            ("owner", new_workspace(), Place::Owned(workspace)),
+            (
+                "borrower",
+                Folder::Borrow(PathBuf::from("/code/repo")),
+                Place::Borrowed(PathBuf::from("/code/repo")),
+            ),
+        ];
+
+        for (called, folder, place) in cases {
+            let id = start(&mut daemon, called, folder).expect("the start succeeds");
+            assert_eq!(
+                (called, find(&mut daemon, &id).expect("listed").place()),
+                (called, &place)
+            );
+        }
     }
 
     #[test]

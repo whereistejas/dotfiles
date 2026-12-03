@@ -332,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn the_relation_to_the_recipient_picks_the_body() {
+    fn the_relation_to_the_recipient_picks_the_body_and_only_a_request_gets_a_reply() {
         let goblin = goblin_of(1);
         let input = Body::Input {
             text: "skip the tests".to_owned(),
@@ -344,34 +344,20 @@ mod tests {
         };
 
         let cases = [
-            (Author::User, &input),
-            (Author::Actor(id(1)), &input),
-            (Author::Actor(id(3)), &request),
+            (Author::User, &input, false),
+            (Author::Actor(id(1)), &input, false),
+            (Author::Actor(id(3)), &request, true),
         ];
 
-        for (from, expected) in cases {
+        for (from, expected, replied) in cases {
             let envelope =
                 Envelope::address(outgoing(), from.clone(), &goblin, SystemTime::UNIX_EPOCH);
-            assert_eq!((&from, envelope.body()), (&from, expected));
-        }
-    }
-
-    #[test]
-    fn only_a_request_gets_a_reply() {
-        let goblin = goblin_of(1);
-
-        let cases = [(id(1), false), (id(3), true)];
-
-        for (from, replied) in cases {
-            let envelope = Envelope::address(
-                outgoing(),
-                Author::Actor(from),
-                &goblin,
-                SystemTime::UNIX_EPOCH,
-            );
             let reply =
                 envelope.reply_to(MessageId::new("r1"), cancelled(), SystemTime::UNIX_EPOCH);
-            assert_eq!((from, reply.is_some()), (from, replied));
+            assert_eq!(
+                (&from, envelope.body(), reply.is_some()),
+                (&from, expected, replied)
+            );
         }
     }
 
