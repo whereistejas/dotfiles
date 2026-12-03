@@ -271,16 +271,21 @@ fn gone(said: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::ffi::OsString;
     use std::path::PathBuf;
 
+    use serde_json::Value;
+    use uuid::Uuid;
+
     use crate::actor::{Pane, SessionFile};
-    use crate::host::Launch;
+    use crate::host::{Failure, Launch};
+    use crate::terminal::Terminals;
     use crate::test_helpers::{id, pane};
 
     use super::{
-        Placed, create_args, created, gone, inspected, launched, run_args, running, transfer_args,
-        windowless,
+        Placed, RexTerminals, create_args, created, gone, inspected, launched, run_args, running,
+        transfer_args, windowless,
     };
 
     const BLOCK: &str = "block:01a22267-84c1-7b62-a8a6-5354b73be333";
@@ -540,5 +545,102 @@ mod tests {
         for (case, said, expected) in cases {
             assert_eq!((case, gone(&said)), (case, expected));
         }
+    }
+
+    /// Rex as the daemon runs it: `$DND_REX`, else `rex` on `PATH`.
+    fn real_rex() -> RexTerminals {
+        let rex = env::var_os("DND_REX").map_or_else(|| PathBuf::from("rex"), PathBuf::from);
+        RexTerminals::new(rex, Vec::new())
+    }
+
+    fn real_json(rex: &RexTerminals, args: &[&str]) -> Value {
+        let stdout = match rex.rex(args.iter().copied()) {
+            Ok(stdout) => stdout,
+            Err(Failure::Spawn(program, error)) => {
+                panic!("{program} isn't on PATH, set DND_REX: {error}")
+            }
+            Err(Failure::Said(_, said)) => panic!("rex {args:?} failed: {said}"),
+        };
+        serde_json::from_slice(&stdout).expect("rex prints JSON")
+    }
+
+    #[test]
+    #[ignore = "contract test: reads the running Rex server"]
+    fn the_real_rex_reports_each_session_and_block_as_the_parsers_read_them() {
+        let rex = real_rex();
+        let listed = real_json(&rex, &["session", "ls", "--json"]);
+        let sessions = listed["sessions"].as_array().expect("rex lists sessions");
+
+        let mut blocks = 0;
+        for session in sessions {
+            let session = session["session_id"].as_str().expect("a session has an id");
+            let stdout = rex
+                .rex(["session", "inspect", session, "--json"])
+                .unwrap_or_else(|_| panic!("rex inspects the session it lists"));
+            let view: Value = serde_json::from_slice(&stdout).expect("rex prints JSON");
+            let windows = view["windows"].as_array().map_or(&[][..], Vec::as_slice);
+            assert_eq!(
+                (session, windowless(&stdout).ok()),
+                (session, Some(windows.is_empty()))
+            );
+
+            let Some(window) = windows.first() else {
+                continue;
+            };
+            let block = window["layers"][0]["blocks"][0]["block_id"]
+                .as_str()
+                .expect("a window shows a block");
+            let placed = rex.placed(block).expect("rex inspects a block it lists");
+            assert_eq!(
+                (placed.session.as_str(), placed.window.as_str()),
+                (
+                    session,
+                    window["window_id"].as_str().expect("a window has an id")
+                )
+            );
+            assert!(rex.alive(&pane(&format!("rex:{block}"))).is_ok());
+            blocks += 1;
+        }
+        assert_ne!(blocks, 0, "no Rex session has a block to inspect");
+    }
+
+    #[test]
+    #[ignore = "contract test: reads the running Rex server"]
+    fn the_real_rex_says_a_block_it_has_not_got_is_gone_and_a_session_is_not() {
+        let mut rex = real_rex();
+        let block = format!("block:{}", Uuid::now_v7());
+        let session = format!("session:{}", Uuid::now_v7());
+        let said = |args: &[&str]| match rex.rex(args.iter().copied()) {
+            Err(Failure::Said(_, said)) => said,
+            Err(Failure::Spawn(program, error)) => {
+                panic!("{program} isn't on PATH, set DND_REX: {error}")
+            }
+            Ok(stdout) => panic!("rex {args:?} printed {}", String::from_utf8_lossy(&stdout)),
+        };
+        let cases = [
+            (
+                "a block",
+                said(&["block", "inspect", "-s", &block, &block, "--json"]),
+                true,
+            ),
+            (
+                "a block's process",
+                said(&["block", "call", "-s", &block, "-b", &block, "process"]),
+                true,
+            ),
+            (
+                "a session",
+                said(&["session", "inspect", &session, "--json"]),
+                false,
+            ),
+        ];
+
+        for (case, said, expected) in cases {
+            assert_eq!((case, gone(&said)), (case, expected), "{said}");
+        }
+
+        let ghost = pane(&format!("rex:{block}"));
+        assert_eq!(rex.alive(&ghost).map_err(|error| error.0), Ok(false));
+        assert_eq!(rex.stop(&ghost).map_err(|error| error.0), Ok(()));
     }
 }
