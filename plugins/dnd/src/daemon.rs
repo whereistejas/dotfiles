@@ -433,25 +433,51 @@ impl<H: Host> Daemon<H> {
     /// Closes the actor's goblins deepest first, then the actor, skipping any already closed. Each
     /// one's processes end before its pi does, while they still run under it. They stay registered,
     /// closed, with the changes their removed workspaces sat on, so a resume can bring them back.
+    ///
+    /// It goes through the whole subtree whatever the host says, and refuses at the end with each
+    /// actor it couldn't close cleanly: one whose pane didn't stop stays live, for a retry.
     fn close(&mut self, id: &ActorId) -> Result<Response, Refusal> {
-        for id in self.subtree(id) {
-            if *self.state.actors[&id].status() == Status::Closed {
-                continue;
-            }
-            self.host.kill(&id, self.pis.get(&id).copied());
-            let actor = &self.state.actors[&id];
-            self.host.stop(actor.pane())?;
-            if let Place::Owned(workspace) = actor.place()
-                && let on = self.host.remove_workspace(workspace)?
-            {
-                self.actor_mut(&id).workspace_removed(on);
-            }
-            self.actor_mut(&id).close();
-            self.pis.remove(&id);
-            self.state.drop_messages_to(&id);
-        }
+        let failures: Vec<(ActorId, HostError)> = self
+            .subtree(id)
+            .into_iter()
+            .filter_map(|id| self.close_one(&id).err().map(|error| (id, error)))
+            .collect();
 
-        Ok(Response::Done)
+        if failures.is_empty() {
+            Ok(Response::Done)
+        } else {
+            Err(Refusal::NotClosed(failures))
+        }
+    }
+
+    /// Stops the actor's pane, removes the workspace it owns and closes it. When the workspace
+    /// can't be removed the actor still closes, with the workspace not marked removed: the folder
+    /// is still there for a resume.
+    fn close_one(&mut self, id: &ActorId) -> Result<(), HostError> {
+        let actor = &self.state.actors[id];
+        if *actor.status() == Status::Closed {
+            return Ok(());
+        }
+        self.host.kill(id, self.pis.get(id).copied());
+        self.host.stop(actor.pane())?;
+
+        let removal = match actor.place() {
+            Place::Owned(workspace) => self.host.remove_workspace(workspace).map(Some),
+            Place::Borrowed(_) => Ok(None),
+        };
+        let kept = match removal {
+            Ok(Some(on)) => {
+                self.actor_mut(id).workspace_removed(on);
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        self.actor_mut(id).close();
+        self.pis.remove(id);
+        self.state.drop_messages_to(id);
+
+        kept
     }
 
     /// Drops a dead actor and its goblins, and leaves the world alone: their panes, session files
@@ -934,7 +960,15 @@ impl Display for Refusal {
                 f,
                 "actor {id} is a golem, which can't be freed, adopted or resumed: make a new one"
             ),
-            Self::NotClosed(_) => todo!("one line per actor that wasn't closed"),
+            Self::NotClosed(failures) => {
+                for (position, (id, error)) in failures.iter().enumerate() {
+                    if position > 0 {
+                        f.write_str("\n")?;
+                    }
+                    write!(f, "actor {id} wasn't closed cleanly: {error}")?;
+                }
+                Ok(())
+            }
             Self::Host(error) => error.fmt(f),
         }
     }
@@ -2708,8 +2742,8 @@ pub(crate) mod tests {
 
         assert_eq!(
             refusal.to_string(),
-            "actor 00000000-0000-0000-0000-000000000001 wasn't closed: the terminal didn't stop\n\
-             actor 00000000-0000-0000-0000-000000000002 wasn't closed: the folder didn't go"
+            "actor 00000000-0000-0000-0000-000000000001 wasn't closed cleanly: the terminal didn't stop\n\
+             actor 00000000-0000-0000-0000-000000000002 wasn't closed cleanly: the folder didn't go"
         );
     }
 

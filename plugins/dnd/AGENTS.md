@@ -28,6 +28,10 @@ stderr.
   owns a workspace records the jj changes its working copy sat on (its own change, or its parents
   when jj abandons an empty one) before removing it, and resuming it adds the workspace back in
   the same folder on them, with the same warm-up.
+  A close goes through its whole subtree whatever the host says, and refuses at the end naming
+  each actor it couldn't close cleanly: one whose pane didn't stop stays live (a retry closes it)
+  and keeps its workspace, one whose workspace couldn't be removed closes with the workspace not
+  marked removed, so a resume launches in the folder that's still there.
 - `list` takes optional filters, all ANDed (`Filter` in `src/command.rs`): `cwd` (an actor's
   folder, or its workspace's source repo, is that folder or under it), `name` (a glob with `*`
   and `?`), `status` (`live`, `running`, `idle`, `dead`) and `under` (an actor's subtree).
