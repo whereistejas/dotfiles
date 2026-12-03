@@ -211,11 +211,13 @@ function _G.jj_statusline()
 	return root and require("jumanji.status").get(root) or ""
 end
 -- A terminal window shows its label (see term_label) in place of the file name.
-if not vim.o.statusline:find("jj_statusline", 1, true) then
-	local stl = vim.o.statusline
-	local split = assert(stl:find("%=", 1, true), "the default statusline has a %= separator")
-	vim.o.statusline = stl:sub(1, split + 1) .. "%(%{v:lua.jj_statusline()} %)" .. stl:sub(split + 2)
-	vim.o.statusline = vim.o.statusline:gsub("%%f", "%%{%% v:lua.stl_name() %%}", 1)
+if not vim.go.statusline:find("jj_statusline", 1, true) then
+	local stl = vim.go.statusline
+	local split = stl:find("%=", 1, true)
+	if split then
+		stl = stl:sub(1, split + 1) .. "%(%{v:lua.jj_statusline()} %)" .. stl:sub(split + 2)
+	end
+	vim.go.statusline = stl:gsub("%%f", "%%{%% v:lua.stl_name() %%}", 1)
 end
 
 -- =============================================================================
