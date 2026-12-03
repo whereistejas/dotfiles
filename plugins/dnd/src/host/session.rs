@@ -311,9 +311,11 @@ fn shortened(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::slice;
+    use std::time::SystemTime;
 
     use serde_json::{Value, json};
     use uuid::Uuid;
@@ -559,5 +561,74 @@ mod tests {
                 (case, expected)
             );
         }
+    }
+
+    /// The newest session under `~/.pi/agent/sessions` that has a user message, read-only.
+    fn newest_real_session() -> PathBuf {
+        let root =
+            PathBuf::from(env::var_os("HOME").expect("HOME is set")).join(".pi/agent/sessions");
+        let mut files: Vec<(SystemTime, PathBuf)> = fs::read_dir(&root)
+            .unwrap_or_else(|error| panic!("{} doesn't read: {error}", root.display()))
+            .flatten()
+            .filter_map(|folder| fs::read_dir(folder.path()).ok())
+            .flatten()
+            .flatten()
+            .map(|file| file.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "jsonl")
+            })
+            .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
+            .collect();
+        files.sort_by(|a, b| b.cmp(a));
+
+        files
+            .into_iter()
+            .map(|(_, path)| path)
+            .find(|path| {
+                fs::read_to_string(path).is_ok_and(|text| text.contains(r#""role":"user""#))
+            })
+            .expect("a session with a user message under ~/.pi/agent/sessions")
+    }
+
+    #[test]
+    #[ignore = "contract test: reads the newest real pi session"]
+    fn a_real_pi_session_forks_with_its_id_and_entries_kept_and_peeks_as_messages() {
+        let scratch = Scratch::new();
+        let real = newest_real_session();
+        let copy = scratch
+            .path()
+            .join(real.file_name().expect("a session is a file"));
+        fs::copy(&real, &copy).expect("the session copies");
+        let cwd = scratch.path().join("repo-goblin");
+        fs::create_dir(&cwd).expect("the scratch folder is writable");
+        let file = SessionFile::try_from(copy.clone()).expect("an absolute .jsonl path");
+        let text = fs::read_to_string(&copy).expect("the session reads");
+        let (first, entries) = text.split_once('\n').expect("a session has a header line");
+        let header: Value = serde_json::from_str(first).expect("the header is JSON");
+
+        let (id, forked) = Sessions::new(scratch.path().join("sessions"))
+            .start(&Context::Fork(file.clone()), &cwd)
+            .expect("a real session forks");
+
+        let after = fs::read_to_string(forked.as_ref()).expect("the fork reads");
+        let (new_first, new_entries) = after.split_once('\n').expect("a fork has a header line");
+        let new_header: Value = serde_json::from_str(new_first).expect("the header is JSON");
+        assert_eq!(
+            (header["type"].clone(), header["version"].clone()),
+            (json!("session"), json!(3))
+        );
+        assert_eq!(json!(id.to_string()), header["id"]);
+        assert_eq!(new_header["cwd"], json!(cwd));
+        assert_eq!(new_entries, entries);
+
+        let peeked = peek(&file).expect("a real session peeks");
+        let shown = ["user: ", "assistant: ", "assistant → "];
+        let strays: Vec<&str> = peeked
+            .lines()
+            .filter(|line| !shown.iter().any(|start| line.starts_with(start)))
+            .collect();
+        assert_eq!(strays, Vec::<&str>::new(), "{peeked}");
+        assert_ne!(peeked, "no messages yet");
     }
 }
