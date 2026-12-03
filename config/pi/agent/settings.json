@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.7.0",
+  "lastChangelogVersion": "1.8.0",
   "theme": "system",
   "showHardwareCursor": true,
   "defaultProvider": "anthropic",
@@ -10,7 +10,12 @@
     "anthropic/claude-sonnet-5-5:high"
   ],
   "packages": [
-    { "source": "git:github.com/mvzink/jj-hunk-tool", "skills": ["!skills/jj-subagent-workspaces"] },
+    {
+      "source": "git:github.com/mvzink/jj-hunk-tool",
+      "skills": [
+        "!skills/jj-subagent-workspaces"
+      ]
+    },
     "npm:@ff-labs/pi-fff",
     "npm:@earendil-works/pi-voice"
   ],
