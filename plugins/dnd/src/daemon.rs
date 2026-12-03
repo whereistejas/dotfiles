@@ -441,8 +441,9 @@ impl<H: Host> Daemon<H> {
             self.host.kill(&id, self.pis.get(&id).copied());
             let actor = &self.state.actors[&id];
             self.host.stop(actor.pane())?;
-            if let Place::Owned(workspace) = actor.place() {
-                let on = self.host.remove_workspace(workspace)?;
+            if let Place::Owned(workspace) = actor.place()
+                && let on = self.host.remove_workspace(workspace)?
+            {
                 self.actor_mut(&id).workspace_removed(on);
             }
             self.actor_mut(&id).close();
