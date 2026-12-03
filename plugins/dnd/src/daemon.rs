@@ -1862,6 +1862,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_request_is_replied_once_across_several_settles_even_when_consumed_during_an_earlier_run() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let peer = orc_peer(&mut daemon);
+        let goblin = goblin(&mut daemon, &orc, "goblin");
+        let ask = |daemon: &mut Daemon<FakeHost>, id: &str| {
+            let send = ActorCommand::Send {
+                to: Target::Id(goblin),
+                message: outgoing(id, "what's the plan?"),
+            };
+            daemon.from_actor(&peer, send).expect("the send succeeds");
+            daemon.accepted(&goblin, &MessageId::new(id));
+            daemon.consumed(&goblin, &MessageId::new(id));
+        };
+        let reply = |re: &str, outcome| Body::Reply {
+            re: MessageId::new(re),
+            outcome,
+        };
+
+        ask(&mut daemon, "first");
+        daemon.started(&goblin);
+        ask(&mut daemon, "second");
+        daemon.settled(&goblin, answered("one"));
+        daemon.settled(&goblin, answered("two"));
+        ask(&mut daemon, "third");
+        daemon.settled(&goblin, answered("three"));
+        daemon.settled(&goblin, answered("four"));
+
+        assert_eq!(
+            daemon.host().bodies_to(&peer),
+            [
+                reply("first", answered("one")),
+                reply("second", answered("one")),
+                reply("third", answered("three")),
+            ]
+        );
+    }
+
+    #[test]
     fn a_delivery_names_the_actors_it_mentions() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
