@@ -468,6 +468,49 @@ mod tests {
         assert_eq!(workspace_names(&repo), ["default"]);
     }
 
+    #[test]
+    fn a_workspace_that_is_not_a_sibling_of_its_source_is_never_removed() {
+        let cases = [
+            ("in another folder", "elsewhere/repo-goblin"),
+            ("beside it under another name", "other-goblin"),
+            ("beside it with no name after the dash", "repo-"),
+            ("inside it", "repo/repo-goblin"),
+        ];
+
+        for (case, at) in cases {
+            let scratch = Scratch::new();
+            let repo = repo(&scratch, &[]);
+            let dir = scratch.path().join(at);
+            fs::create_dir_all(dir.parent().expect("a path has a folder"))
+                .expect("the scratch folder is writable");
+            jj(
+                &repo,
+                &[
+                    "workspace",
+                    "add",
+                    "--name",
+                    "goblin",
+                    dir.to_str().expect("the scratch path is UTF-8"),
+                ],
+            );
+            fs::write(dir.join("work"), "").expect("the workspace is writable");
+            let workspace = Workspace {
+                dir: dir.clone(),
+                source: repo.clone(),
+                removed: None,
+            };
+
+            let removed = Workspaces::new("false").remove(&workspace);
+
+            assert!(removed.is_err(), "{case}");
+            assert!(dir.join("work").is_file(), "{case}");
+            assert_eq!(
+                (case, workspace_names(&repo)),
+                (case, ["default", "goblin"].map(str::to_owned).to_vec())
+            );
+        }
+    }
+
     fn change_ids(repo: &Path, revset: &str) -> Vec<ChangeId> {
         jj(
             repo,
