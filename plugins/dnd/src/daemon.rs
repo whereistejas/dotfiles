@@ -170,9 +170,7 @@ impl<H: Host> Daemon<H> {
         let subtree = match &filter.under {
             Some(target) => {
                 let id = self.resolve(target)?;
-                let mut subtree = self.descendants(&id);
-                subtree.push(id);
-                Some(subtree)
+                Some(self.subtree(&id))
             }
             None => None,
         };
@@ -387,10 +385,7 @@ impl<H: Host> Daemon<H> {
     /// one's processes end before its pi does, while they still run under it. They stay registered,
     /// closed, with the changes their removed workspaces sat on, so a resume can bring them back.
     fn close(&mut self, id: &ActorId) -> Result<Response, Refusal> {
-        let mut doomed = self.descendants(id);
-        doomed.push(*id);
-
-        for id in doomed {
+        for id in self.subtree(id) {
             if *self.state.actors[&id].status() == Status::Closed {
                 continue;
             }
@@ -413,10 +408,10 @@ impl<H: Host> Daemon<H> {
     /// and folders stay as they are. A live one among them refuses it.
     fn forget(&mut self, target: &Target) -> Result<Response, Refusal> {
         let id = self.resolve(target)?;
-        let mut forgotten = vec![id];
-        forgotten.extend(self.descendants(&id));
+        let forgotten = self.subtree(&id);
         let live = forgotten
             .iter()
+            .rev()
             .find(|id| !self.state.actors[id].status().is_dead());
         if let Some(live) = live {
             return Err(Refusal::Alive(*live));
@@ -706,18 +701,18 @@ impl<H: Host> Daemon<H> {
         ancestors
     }
 
-    /// Deepest first, so every goblin comes before its parent.
-    fn descendants(&self, id: &ActorId) -> Vec<ActorId> {
-        self.state
+    /// The actor and everything under it, deepest first, so every goblin comes before its parent
+    /// and the actor itself comes last.
+    fn subtree(&self, id: &ActorId) -> Vec<ActorId> {
+        let mut subtree: Vec<ActorId> = self
+            .state
             .actors
             .values()
             .filter(|actor| actor.parent() == Some(id))
-            .flat_map(|child| {
-                let mut below = self.descendants(child.id());
-                below.push(*child.id());
-                below
-            })
-            .collect()
+            .flat_map(|child| self.subtree(child.id()))
+            .collect();
+        subtree.push(*id);
+        subtree
     }
 
     /// `None` for a root, which has every cap.
@@ -766,9 +761,10 @@ impl<H: Host> Daemon<H> {
     }
 
     fn told_in_subtree(&self, id: &ActorId) -> Vec<(ActorId, Supervision)> {
-        let mut subtree = self.descendants(id);
-        subtree.push(*id);
-        subtree.into_iter().map(|id| (id, self.told(&id))).collect()
+        self.subtree(id)
+            .into_iter()
+            .map(|id| (id, self.told(&id)))
+            .collect()
     }
 
     /// Pushes the supervision of every actor whose supervision changed since `before`.
