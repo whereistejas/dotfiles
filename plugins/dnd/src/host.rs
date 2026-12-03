@@ -22,7 +22,8 @@ use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::actor::{ActorId, ChangeId, Name, Pane, SessionFile, Workspace};
 use crate::command::{Context, Model};
@@ -132,6 +133,36 @@ pub(crate) fn output(command: &mut Command) -> Result<Vec<u8>, Failure> {
         return Err(Failure::Said(program, said.trim().to_owned()));
     }
     Ok(output.stdout)
+}
+
+/// Sends the signal to the targets `kill` takes: pids, or negated pids for process groups.
+pub(crate) fn send(signal: &str, targets: impl IntoIterator<Item = String>) -> Result<(), Failure> {
+    output(
+        Command::new("kill")
+            .arg(format!("-{signal}"))
+            .arg("--")
+            .args(targets),
+    )
+    .map(|_| ())
+}
+
+/// Calls `left` every `poll` until it finds nothing and returns `None`, or, once `grace` has
+/// passed, returns what it found last.
+pub(crate) fn wait_out<T>(
+    grace: Duration,
+    poll: Duration,
+    mut left: impl FnMut() -> Result<Option<T>, HostError>,
+) -> Result<Option<T>, HostError> {
+    let deadline = Instant::now() + grace;
+    loop {
+        let Some(found) = left()? else {
+            return Ok(None);
+        };
+        if Instant::now() >= deadline {
+            return Ok(Some(found));
+        }
+        thread::sleep(poll);
+    }
 }
 
 /// How running a program fails, with the program's name.

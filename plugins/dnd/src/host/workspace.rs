@@ -14,11 +14,11 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::actor::{ChangeId, Name, Workspace};
 
-use super::{HostError, output};
+use super::{Failure, HostError, output, send, wait_out};
 
 /// The warm-up build a new Rust workspace runs.
 pub const WARM_UP: &str =
@@ -212,6 +212,8 @@ const LOG: &str = "agent-warmup.log";
 
 /// How long removal waits for a warm-up to stop on SIGTERM before it kills it.
 const GRACE: Duration = Duration::from_secs(10);
+/// How often removal looks again whether it has.
+const POLL: Duration = Duration::from_millis(200);
 
 /// `<repo>-<name>`, beside the repo.
 fn sibling(source: &Path, name: &Name) -> PathBuf {
@@ -235,25 +237,21 @@ fn stop_warm_up(dir: &Path) -> Result<(), HostError> {
     if !signal("TERM", group)? {
         return Ok(());
     }
-    let deadline = Instant::now() + GRACE;
-    while Instant::now() < deadline {
-        if !signal("0", group)? {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(200));
+    let alive = wait_out(GRACE, POLL, || Ok(signal("0", group)?.then_some(())))?;
+    if alive.is_some() {
+        signal("KILL", group)?;
     }
-    signal("KILL", group).map(|_| ())
+    Ok(())
 }
 
 /// Sends the signal to the process group led by `group`, and says whether the group was there to
 /// get it.
 fn signal(signal: &str, group: u32) -> Result<bool, HostError> {
-    Command::new("kill")
-        .args([format!("-{signal}"), "--".to_owned(), format!("-{group}")])
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .map_err(|error| HostError(format!("kill didn't run: {error}")))
+    match send(signal, [format!("-{group}")]) {
+        Ok(()) => Ok(true),
+        Err(Failure::Said(..)) => Ok(false),
+        Err(failure) => Err(failure.into()),
+    }
 }
 
 /// Runs the program in `cwd` and returns what it printed, or what it said on failing.

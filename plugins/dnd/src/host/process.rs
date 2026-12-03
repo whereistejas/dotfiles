@@ -9,15 +9,14 @@
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
-use std::process::{self, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::{self, Command};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
 
-use super::{HostError, output};
+use super::{HostError, output, send, wait_out};
 
 /// A process id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -148,39 +147,26 @@ impl Processes {
         }
         let termed = signal("TERM", &doomed);
 
-        let deadline = Instant::now() + GRACE;
-        loop {
-            thread::sleep(POLL);
+        let left = wait_out(GRACE, POLL, || {
             let left: BTreeSet<Pid> = self
                 .snapshot()?
                 .of(actor, pi)
                 .intersection(&doomed)
                 .copied()
                 .collect();
-            if left.is_empty() {
-                return termed;
-            }
-            if Instant::now() >= deadline {
-                return termed.and(signal("KILL", &left));
-            }
+            Ok((!left.is_empty()).then_some(left))
+        })?;
+
+        match left {
+            Some(left) => termed.and(signal("KILL", &left)),
+            None => termed,
         }
     }
 }
 
 /// Sends the signal to each process. `kill` still signals the rest when one is already gone.
 fn signal(signal: &str, pids: &BTreeSet<Pid>) -> Result<(), HostError> {
-    let output = Command::new("kill")
-        .arg(format!("-{signal}"))
-        .arg("--")
-        .args(pids.iter().map(Pid::to_string))
-        .stdout(Stdio::null())
-        .output()
-        .map_err(|error| HostError(format!("kill didn't run: {error}")))?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
-        return Err(HostError(format!("kill -{signal} failed: {}", said.trim())));
-    }
-    Ok(())
+    send(signal, pids.iter().map(Pid::to_string)).map_err(HostError::from)
 }
 
 /// How long a kill waits for the processes to end on SIGTERM.
