@@ -73,6 +73,12 @@ its end.
 - `LocalHost`'s parts test against the real thing in a throwaway folder (`Scratch` in `host.rs`,
   removed on drop): jj repos made with `jj git init`, session files written by hand. Their
   warm-up build is injected (`sleep 60`, `false`), never a real cargo build.
+- Formats dnd doesn't own (`ps`, pi's sessions, Rex) have `#[ignore]`d contract tests that check
+  our parsers against the real tools: run them with `cargo test -- --ignored`. They only read:
+  `ps` through a short-lived python it starts, pi's newest session under `~/.pi/agent/sessions`
+  (copied to a `Scratch` folder before anything is written), Rex through its read-only commands
+  and ids it has no block for. They need `ps`, Homebrew's `python3`, a session file and a running
+  `rex` (`$DND_REX`, else `PATH`), and fail saying so when one is missing.
 
 - A test states one invariant, and its name says it as a sentence:
   `only_a_request_gets_a_reply`, `only_a_supervised_actor_reports`.

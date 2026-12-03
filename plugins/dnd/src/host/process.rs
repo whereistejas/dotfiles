@@ -177,8 +177,9 @@ const POLL: Duration = Duration::from_millis(100);
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::io::{BufRead, BufReader};
     use std::os::unix::process::ExitStatusExt;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -290,5 +291,43 @@ mod tests {
             processes.snapshot().expect("ps runs").of(&id(1), Some(pid)),
             pids(&[])
         );
+    }
+
+    /// macOS hides the environment of its own binaries, so the test runs Homebrew's python, not
+    /// `sleep`.
+    #[test]
+    #[ignore = "contract test: runs the real ps"]
+    fn the_real_ps_lists_a_process_started_with_an_actors_id() {
+        let mut pi = Command::new("sh")
+            .args([
+                "-c",
+                "python3 -c 'import time; time.sleep(60)' & echo $!; wait",
+            ])
+            .env("DND_ACTOR", id(1).to_string())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("sh starts");
+        let mut printed = String::new();
+        BufReader::new(pi.stdout.take().expect("stdout is piped"))
+            .read_line(&mut printed)
+            .expect("sh prints the pid of its child");
+        let child: u32 = printed.trim().parse().expect("sh printed a pid");
+        let processes = Processes::default();
+
+        let started = Instant::now();
+        let found = loop {
+            let found = processes.snapshot().expect("ps runs").of(&id(1), None);
+            if found.contains(&Pid::from(child)) || started.elapsed() > Duration::from_secs(5) {
+                break found;
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+
+        processes
+            .kill(&id(1), Some(Pid::from(pi.id())))
+            .expect("the kill goes through");
+        pi.kill().expect("sh is still there");
+        pi.wait().expect("sh can be waited on");
+        assert_eq!(found, pids(&[child]));
     }
 }
