@@ -130,11 +130,7 @@ impl State {
 
 impl<H: Host> Daemon<H> {
     pub fn new(host: H) -> Self {
-        Self {
-            host,
-            state: State::default(),
-            pis: BTreeMap::new(),
-        }
+        Self::restart(host, State::default())
     }
 
     /// A daemon that picks up a state saved before it stopped. Every live actor waits for its pi

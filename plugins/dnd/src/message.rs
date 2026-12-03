@@ -98,14 +98,7 @@ impl Envelope {
             Author::Actor(_) => Body::Request { text, when_busy },
         };
 
-        Self {
-            id,
-            from: from.into(),
-            to: *to.id(),
-            body,
-            at,
-            names: BTreeMap::new(),
-        }
+        Self::unnamed(id, from.into(), *to.id(), body, at)
     }
 
     /// `None` unless this is a request: nothing else gets an answer.
@@ -128,14 +121,7 @@ impl Envelope {
             re: self.id.clone(),
             outcome,
         };
-        Some(Self {
-            id,
-            from: Sender::Actor(self.to),
-            to,
-            body,
-            at,
-            names: BTreeMap::new(),
-        })
+        Some(Self::unnamed(id, Sender::Actor(self.to), to, body, at))
     }
 
     /// A report to the parent of a supervised actor, a [`Body::Tick`] to the maker of a golem.
@@ -146,14 +132,13 @@ impl Envelope {
             Supervision::Golem(_) => Body::Tick(outcome),
             Supervision::Free | Supervision::Supervised { .. } => Body::Report(outcome),
         };
-        Some(Self {
+        Some(Self::unnamed(
             id,
-            from: Sender::Actor(*from.id()),
-            to: parent,
+            Sender::Actor(*from.id()),
+            parent,
             body,
             at,
-            names: BTreeMap::new(),
-        })
+        ))
     }
 
     /// `None` for a free actor, and for a golem: its death tells its maker nothing.
@@ -166,22 +151,20 @@ impl Envelope {
             actor: *dead.id(),
             exit,
         };
-        Some(Self {
-            id,
-            from: Sender::Daemon,
-            to: parent,
-            body,
-            at,
-            names: BTreeMap::new(),
-        })
+        Some(Self::unnamed(id, Sender::Daemon, parent, body, at))
     }
 
     pub fn notice(id: MessageId, to: &Actor, notice: Notice, at: SystemTime) -> Self {
+        Self::unnamed(id, Sender::Daemon, *to.id(), Body::Notice(notice), at)
+    }
+
+    /// An envelope that names no one yet.
+    fn unnamed(id: MessageId, from: Sender, to: ActorId, body: Body, at: SystemTime) -> Self {
         Self {
             id,
-            from: Sender::Daemon,
-            to: *to.id(),
-            body: Body::Notice(notice),
+            from,
+            to,
+            body,
             at,
             names: BTreeMap::new(),
         }
