@@ -963,9 +963,8 @@ pub(crate) mod tests {
     use crate::golem::Timing;
     use crate::host::process::{Pid, Snapshot};
     use crate::host::{Host, HostError, Launch};
-    use crate::message::{
-        Body, Delivery, Envelope, MessageId, Notice, Outcome, Outgoing, Sender, WhenBusy,
-    };
+    use crate::message::{Body, Delivery, Envelope, MessageId, Notice, Outgoing, Sender, WhenBusy};
+    use crate::test_helpers::{answered, id, name};
     use crate::wire::{DaemonLine, Hello, Response};
 
     use super::{Daemon, Refusal};
@@ -1189,10 +1188,6 @@ pub(crate) mod tests {
         Pid::from(10_000 + low)
     }
 
-    fn name(name: &str) -> Name {
-        name.parse().expect("test names have no whitespace")
-    }
-
     fn outgoing(id: &str, text: &str) -> Outgoing {
         Outgoing {
             id: MessageId::new(id),
@@ -1232,7 +1227,7 @@ pub(crate) mod tests {
     /// A root the user started by running pi, connected. Its id is far from the ones the fake
     /// hands out.
     fn orc(daemon: &mut Daemon<FakeHost>, n: u128) -> ActorId {
-        let id = ActorId::from(Uuid::from_u128(1000 + n));
+        let id = id(1000 + n);
         let session = SessionFile::try_from(PathBuf::from(format!("/sessions/orc-{n}.jsonl")))
             .expect("an absolute .jsonl path");
         daemon.connected(Hello {
@@ -1422,15 +1417,6 @@ pub(crate) mod tests {
 
     fn find(daemon: &mut Daemon<FakeHost>, id: &ActorId) -> Option<Actor> {
         listed(daemon).into_iter().find(|actor| actor.id() == id)
-    }
-
-    fn answered(text: &str) -> Outcome {
-        let transcript = SessionFile::try_from(PathBuf::from("/sessions/t.jsonl"))
-            .expect("an absolute .jsonl path");
-        Outcome::Answered {
-            text: text.to_owned(),
-            transcript,
-        }
     }
 
     fn exit() -> Exit {
@@ -2259,7 +2245,7 @@ pub(crate) mod tests {
     fn a_closed_actor_resumes_by_name_or_id_in_its_workspace_added_back_on_its_changes() {
         let cases = [
             ("by name", Target::Name(name("owner"))),
-            ("by id", Target::Id(ActorId::from(Uuid::from_u128(1)))),
+            ("by id", Target::Id(id(1))),
         ];
 
         for (case, target) in cases {
@@ -2523,7 +2509,7 @@ pub(crate) mod tests {
 
     /// A pi the user started, connected under the name it asked for.
     fn stranger(daemon: &mut Daemon<FakeHost>, n: u128, called: &str) -> ActorId {
-        let id = ActorId::from(Uuid::from_u128(2000 + n));
+        let id = id(2000 + n);
         let session = SessionFile::try_from(PathBuf::from(format!("/sessions/stranger-{n}.jsonl")))
             .expect("an absolute .jsonl path");
         daemon.connected(Hello {
@@ -3126,7 +3112,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_refusal_names_an_actor_by_its_plain_id() {
-        let id = ActorId::from(Uuid::from_u128(1));
+        let id = id(1);
         let cases = [
             (
                 "no such actor",

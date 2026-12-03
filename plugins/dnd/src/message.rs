@@ -314,8 +314,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::SystemTime;
 
-    use crate::actor::tests::{actor, goblin_of, golem_of, id};
     use crate::actor::{ActorId, Author, Exit, Name, Supervision};
+    use crate::test_helpers::{actor, goblin_of, golem_of, id};
 
     use super::{Body, Envelope, MessageId, Notice, Outcome, Outgoing, Sender, WhenBusy};
 

@@ -270,8 +270,9 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    use crate::actor::{ChangeId, Name, Workspace};
+    use crate::actor::{ChangeId, Workspace};
     use crate::host::tests::Scratch;
+    use crate::test_helpers::name;
 
     use super::{Workspaces, signal};
 
@@ -312,10 +313,6 @@ mod tests {
 
     fn group_alive(pgid: u32) -> bool {
         signal("0", pgid).expect("kill runs")
-    }
-
-    fn name(name: &str) -> Name {
-        name.parse().expect("a valid name")
     }
 
     #[test]

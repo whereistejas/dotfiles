@@ -30,3 +30,6 @@ pub mod server;
 pub mod store;
 pub mod terminal;
 pub mod wire;
+
+#[cfg(test)]
+mod test_helpers;

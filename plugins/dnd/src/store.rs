@@ -37,7 +37,6 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
 
-    use crate::actor::tests::{actor, goblin_of, golem_of, id};
     use crate::actor::{
         Actor, Author, Caps, Exit, Place, SessionFile, Supervision, Tools, Workspace,
     };
@@ -45,6 +44,7 @@ pub(crate) mod tests {
     use crate::message::{
         Delivery, Envelope, MessageId, Notice, Outcome, Outgoing, Tracked, WhenBusy,
     };
+    use crate::test_helpers::{actor, answered, goblin_of, golem_of, id};
 
     use super::Store;
     use super::sqlite::SqliteStore;
@@ -64,15 +64,6 @@ pub(crate) mod tests {
         Exit {
             code: Some(1),
             tail: vec!["panicked".to_owned()],
-        }
-    }
-
-    fn answered() -> Outcome {
-        let transcript = SessionFile::try_from(PathBuf::from("/sessions/t.jsonl"))
-            .expect("an absolute .jsonl path");
-        Outcome::Answered {
-            text: "done".to_owned(),
-            transcript,
         }
     }
 
@@ -151,7 +142,7 @@ pub(crate) mod tests {
         )
         .named(|_| Some("dead".parse().expect("no whitespace")));
         let reply = request
-            .reply_to(MessageId::new("reply"), answered(), at(3))
+            .reply_to(MessageId::new("reply"), answered("done"), at(3))
             .expect("a request gets a reply");
         let report = Envelope::report(
             MessageId::new("report"),
@@ -162,7 +153,7 @@ pub(crate) mod tests {
         .expect("a goblin reports");
         let down = Envelope::down(MessageId::new("down"), &goblin, exit(), at(5))
             .expect("a goblin sends down");
-        let tick = Envelope::report(MessageId::new("tick"), &golem, answered(), at(7))
+        let tick = Envelope::report(MessageId::new("tick"), &golem, answered("done"), at(7))
             .expect("a golem ticks its maker");
         let notice = Envelope::notice(
             MessageId::new("notice"),

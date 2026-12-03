@@ -287,13 +287,13 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::{Value, json};
-    use uuid::Uuid;
 
-    use crate::actor::{ActorId, Exit, Status};
+    use crate::actor::{Exit, Status};
     use crate::daemon::Daemon;
     use crate::daemon::tests::FakeHost;
     use crate::store::Store;
     use crate::store::sqlite::SqliteStore;
+    use crate::test_helpers::id;
 
     use super::{ConnectionId, Event, IDLE, Peer, Server};
 
@@ -338,10 +338,6 @@ mod tests {
         )
     }
 
-    fn actor(n: u128) -> ActorId {
-        ActorId::from(Uuid::from_u128(n))
-    }
-
     /// A client on connection `n`.
     fn open(server: &mut TestServer, n: u64) -> FakePeer {
         let peer = FakePeer::default();
@@ -360,7 +356,7 @@ mod tests {
             server,
             connection,
             json!({"pi": {
-                "actor": actor(n),
+                "actor": id(n),
                 "name": name,
                 "session": format!("/sessions/{n}.jsonl"),
                 "cwd": "/repo",
@@ -375,7 +371,7 @@ mod tests {
             .daemon
             .state()
             .actors()
-            .find(|found| *found.id() == actor(n))
+            .find(|found| *found.id() == id(n))
             .map(|found| found.status().clone())
     }
 
@@ -530,7 +526,7 @@ mod tests {
             (
                 "a hello after hello",
                 true,
-                json!({"pi": {"actor": actor(1)}}).to_string(),
+                json!({"pi": {"actor": id(1)}}).to_string(),
             ),
         ];
 

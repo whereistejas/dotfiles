@@ -73,8 +73,9 @@ its end.
   `only_a_request_gets_a_reply`, `only_a_supervised_actor_reports`.
 - Table-drive related cases, and compare a tuple that includes the case's input so a failure
   names it: `assert_eq!((input, observed), (input, expected))`.
-- Tests set only what they exercise and reuse the module's builders, like `goblin_of` in
-  `message.rs`.
+- Tests set only what they exercise and reuse the shared builders in `src/test_helpers.rs`
+  (`#[cfg(test)]`): `id`, `actor`, `goblin_of`, `golem_of`, `name`, `pane`, `answered`. Import
+  them by name. A builder only one module needs stays in that module's `tests`.
 
 ## Types
 

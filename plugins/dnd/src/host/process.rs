@@ -182,7 +182,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use crate::actor::tests::id;
+    use crate::test_helpers::id;
 
     use super::{Pid, Processes, Snapshot};
 

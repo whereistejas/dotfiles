@@ -586,62 +586,15 @@ pub struct Exit {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::path::PathBuf;
-    use std::time::SystemTime;
 
-    use uuid::Uuid;
-
-    use crate::golem::{Golem, Timing};
+    use crate::test_helpers::{actor, goblin_of, golem_of, id};
 
     use super::{
-        Actor, ActorId, Caps, ChangeId, Exit, Pane, PaneError, Place, SessionFile, Status,
-        Supervision, Tools, Workspace,
+        ActorId, Caps, ChangeId, Exit, Pane, PaneError, Place, Status, Supervision, Tools,
+        Workspace,
     };
-
-    pub(crate) fn id(n: u128) -> ActorId {
-        ActorId::from(Uuid::from_u128(n))
-    }
-
-    pub(crate) fn actor(n: u128, supervision: Supervision) -> Actor {
-        Actor::new(
-            id(n),
-            format!("actor-{n}")
-                .parse()
-                .expect("test names have no whitespace"),
-            SessionFile::try_from(PathBuf::from(format!("/sessions/{n}.jsonl")))
-                .expect("test session files are absolute .jsonl paths"),
-            Place::Borrowed(PathBuf::from("/repo")),
-            format!("rex:block:{n}")
-                .parse()
-                .expect("test panes are Rex blocks"),
-            supervision,
-        )
-    }
-
-    pub(crate) fn goblin_of(parent: u128) -> Actor {
-        actor(
-            2,
-            Supervision::Supervised {
-                parent: id(parent),
-                caps: Caps::default(),
-            },
-        )
-    }
-
-    /// A golem, actor 6, of actor `maker`.
-    pub(crate) fn golem_of(maker: u128) -> Actor {
-        let golem = Golem::new(
-            id(maker),
-            "anthropic/claude-haiku-5-5"
-                .parse()
-                .expect("a model with a provider"),
-            "check the build".to_owned(),
-            Timing::default(),
-            SystemTime::UNIX_EPOCH,
-        );
-        actor(6, Supervision::Golem(golem))
-    }
 
     #[test]
     fn an_actor_id_is_a_uuid() {

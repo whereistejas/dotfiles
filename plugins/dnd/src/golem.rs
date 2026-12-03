@@ -193,7 +193,7 @@ impl Golem {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use crate::actor::tests::id;
+    use crate::test_helpers::id;
 
     use super::{Golem, Span, SpanError, Timing};
 

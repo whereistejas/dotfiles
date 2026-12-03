@@ -274,10 +274,9 @@ mod tests {
     use std::ffi::OsString;
     use std::path::PathBuf;
 
-    use uuid::Uuid;
-
-    use crate::actor::{ActorId, Pane, SessionFile};
+    use crate::actor::{Pane, SessionFile};
     use crate::host::Launch;
+    use crate::test_helpers::{id, pane};
 
     use super::{
         Placed, create_args, created, gone, inspected, launched, run_args, running, transfer_args,
@@ -289,13 +288,9 @@ mod tests {
     const SESSION: &str = "session:01a22312-76e4-7d79-a391-835bd7e7a7fa";
     const OTHER_SESSION: &str = "session:01a22314-f618-7839-93c9-892dbf4cfcef";
 
-    fn pane(text: &str) -> Pane {
-        text.parse().expect("test panes are Rex blocks")
-    }
-
     fn launch(model: Option<&str>, near: Option<Pane>) -> Launch {
         Launch {
-            actor: ActorId::from(Uuid::from_u128(1)),
+            actor: id(1),
             name: "goblin".parse().expect("no whitespace"),
             session: SessionFile::try_from(PathBuf::from("/sessions/g.jsonl"))
                 .expect("an absolute .jsonl path"),

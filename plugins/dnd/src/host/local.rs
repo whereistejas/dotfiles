@@ -125,12 +125,12 @@ mod tests {
 
     use uuid::Uuid;
 
-    use crate::actor::tests::id;
     use crate::actor::{Name, Pane, SessionFile, Supervision};
     use crate::host::session::Sessions;
     use crate::host::workspace::Workspaces;
     use crate::host::{Host, HostError, Launch};
     use crate::terminal::Terminals;
+    use crate::test_helpers::id;
     use crate::wire::{DaemonLine, Response};
 
     use super::LocalHost;
