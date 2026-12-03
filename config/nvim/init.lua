@@ -79,6 +79,52 @@ vim.opt.listchars = { tab = "→ ", trail = "·", nbsp = "␣", lead = "·" }
 vim.opt.foldmethod = "expr"
 vim.opt.foldlevelstart = 99
 vim.opt.foldexpr = "v:lua.vim.treesitter.foldexpr()"
+vim.opt.foldtext = "v:lua.fold_text()"
+
+function _G.fold_text()
+	local row = vim.v.foldstart - 1
+	local line = vim.api.nvim_buf_get_lines(0, row, row + 1, false)[1]
+
+	local groups = {}
+	local ok, parser = pcall(vim.treesitter.get_parser, 0)
+	if ok and parser then
+		parser:for_each_tree(function(tree, ltree)
+			local query = vim.treesitter.query.get(ltree:lang(), "highlights")
+			if not query then
+				return
+			end
+			for id, node in query:iter_captures(tree:root(), 0, row, row + 1) do
+				local name = query.captures[id]
+				if not name:find("^_") and name ~= "spell" and name ~= "nospell" then
+					local start_row, start_col, end_row, end_col = node:range()
+					local from = start_row < row and 0 or start_col
+					local to = end_row > row and #line or end_col
+					for col = from, to - 1 do
+						groups[col] = "@" .. name .. "." .. ltree:lang()
+					end
+				end
+			end
+		end)
+	end
+
+	local chunks = {}
+	local text, group = "", nil
+	for col = 0, #line - 1 do
+		local char = line:sub(col + 1, col + 1)
+		if char == "\t" then
+			char = string.rep(" ", vim.bo.tabstop)
+		end
+		if groups[col] ~= group and text ~= "" then
+			table.insert(chunks, { text, group })
+			text = ""
+		end
+		group = groups[col]
+		text = text .. char
+	end
+	table.insert(chunks, { text, group })
+	table.insert(chunks, { ("  ⋯ %d lines"):format(vim.v.foldend - vim.v.foldstart + 1), "Comment" })
+	return chunks
+end
 
 vim.opt.relativenumber = true
 -- NOTE: 'indentexpr' is buffer-local, so setting it here (vim.bo == :setlocal)
