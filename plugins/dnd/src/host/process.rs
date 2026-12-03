@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
 
-use super::HostError;
+use super::{HostError, output};
 
 /// A process id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -133,19 +133,9 @@ impl Default for Processes {
 
 impl Processes {
     pub(super) fn snapshot(&self) -> Result<Snapshot, HostError> {
-        let output = Command::new("ps")
-            .args(["-axww", "-E", "-o", "pid=,ppid=,command="])
-            .output()
-            .map_err(|error| HostError(format!("ps didn't run: {error}")))?;
-        if !output.status.success() {
-            let said = String::from_utf8_lossy(&output.stderr);
-            return Err(HostError(format!("ps failed: {}", said.trim())));
-        }
+        let stdout = output(Command::new("ps").args(["-axww", "-E", "-o", "pid=,ppid=,command="]))?;
 
-        Ok(Snapshot::parse(
-            &String::from_utf8_lossy(&output.stdout),
-            self.own,
-        ))
+        Ok(Snapshot::parse(&String::from_utf8_lossy(&stdout), self.own))
     }
 
     /// Sends the actor's processes SIGTERM, then SIGKILL to those still there after [`GRACE`].

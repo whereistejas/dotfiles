@@ -21,7 +21,6 @@
 //! id (`-s <block>`), so they reach blocks in any session.
 
 use std::ffi::OsString;
-use std::io;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -30,7 +29,7 @@ use serde::de::IgnoredAny;
 use serde_json::json;
 
 use crate::actor::{Name, Pane};
-use crate::host::{HostError, Launch};
+use crate::host::{Failure, HostError, Launch, output};
 
 use super::Terminals;
 
@@ -68,7 +67,7 @@ impl Terminals for RexTerminals {
         let block = pane.block();
         let stdout = match self.rex(["block", "inspect", "-s", block, block, "--json"]) {
             Ok(stdout) => stdout,
-            Err(Failure::Said(said)) if gone(&said) => return Ok(()),
+            Err(Failure::Said(_, said)) if gone(&said) => return Ok(()),
             Err(failure) => return Err(failure.into()),
         };
         let placed = inspected(&stdout)?;
@@ -81,7 +80,7 @@ impl Terminals for RexTerminals {
         let block = pane.block();
         match self.rex(["block", "call", "-s", block, "-b", block, "process"]) {
             Ok(stdout) => running(&stdout),
-            Err(Failure::Said(said)) if gone(&said) => Ok(false),
+            Err(Failure::Said(_, said)) if gone(&said) => Ok(false),
             Err(failure) => Err(failure.into()),
         }
     }
@@ -108,16 +107,7 @@ impl RexTerminals {
         &self,
         args: impl IntoIterator<Item = S>,
     ) -> Result<Vec<u8>, Failure> {
-        let output = Command::new(&self.rex)
-            .args(args.into_iter().map(Into::into))
-            .output()
-            .map_err(Failure::Spawn)?;
-
-        if !output.status.success() {
-            let said = String::from_utf8_lossy(&output.stderr);
-            return Err(Failure::Said(said.trim().to_owned()));
-        }
-        Ok(output.stdout)
+        output(Command::new(&self.rex).args(args.into_iter().map(Into::into)))
     }
 
     fn placed(&self, block: &str) -> Result<Placed, HostError> {
@@ -134,23 +124,6 @@ impl RexTerminals {
             self.rex(["kill", session])?;
         }
         Ok(())
-    }
-}
-
-/// How running `rex` fails.
-enum Failure {
-    /// It didn't start.
-    Spawn(io::Error),
-    /// It refused, saying why.
-    Said(String),
-}
-
-impl From<Failure> for HostError {
-    fn from(failure: Failure) -> Self {
-        match failure {
-            Failure::Spawn(error) => HostError(format!("rex didn't run: {error}")),
-            Failure::Said(said) => HostError(format!("rex failed: {said}")),
-        }
     }
 }
 

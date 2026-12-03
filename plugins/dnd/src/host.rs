@@ -21,6 +21,7 @@ use std::error::Error;
 use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::SystemTime;
 
 use crate::actor::{ActorId, ChangeId, Name, Pane, SessionFile, Workspace};
@@ -116,6 +117,37 @@ impl Error for HostError {}
 impl HostError {
     fn io(path: &Path, error: io::Error) -> Self {
         Self(format!("{}: {error}", path.display()))
+    }
+}
+
+/// Runs the command and returns what it printed, or how it failed.
+pub(crate) fn output(command: &mut Command) -> Result<Vec<u8>, Failure> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let output = command
+        .output()
+        .map_err(|error| Failure::Spawn(program.clone(), error))?;
+
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(Failure::Said(program, said.trim().to_owned()));
+    }
+    Ok(output.stdout)
+}
+
+/// How running a program fails, with the program's name.
+pub(crate) enum Failure {
+    /// It didn't start.
+    Spawn(String, io::Error),
+    /// It refused, saying why.
+    Said(String, String),
+}
+
+impl From<Failure> for HostError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Spawn(program, error) => Self(format!("{program} didn't run: {error}")),
+            Failure::Said(program, said) => Self(format!("{program} failed: {said}")),
+        }
     }
 }
 

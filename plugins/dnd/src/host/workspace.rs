@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use crate::actor::{ChangeId, Name, Workspace};
 
-use super::HostError;
+use super::{HostError, output};
 
 /// The warm-up build a new Rust workspace runs.
 pub const WARM_UP: &str =
@@ -262,17 +262,8 @@ fn run(
     cwd: &Path,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
 ) -> Result<String, HostError> {
-    let output = Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .map_err(|error| HostError(format!("{program} didn't run: {error}")))?;
-
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
-        return Err(HostError(format!("{program} failed: {}", said.trim())));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let stdout = output(Command::new(program).args(args).current_dir(cwd))?;
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
 #[cfg(test)]
