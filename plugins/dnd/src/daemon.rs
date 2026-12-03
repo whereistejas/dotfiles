@@ -908,6 +908,9 @@ pub enum Refusal {
     ReadOnly,
     /// A golem can't be freed, adopted or resumed: make a new one.
     Golem(ActorId),
+    /// A close went through the whole subtree, but not every actor closed cleanly: each one that
+    /// didn't, and why.
+    NotClosed(Vec<(ActorId, HostError)>),
     Host(HostError),
 }
 
@@ -931,6 +934,7 @@ impl Display for Refusal {
                 f,
                 "actor {id} is a golem, which can't be freed, adopted or resumed: make a new one"
             ),
+            Self::NotClosed(_) => todo!("one line per actor that wasn't closed"),
             Self::Host(error) => error.fmt(f),
         }
     }
@@ -980,6 +984,8 @@ pub(crate) mod tests {
         failing_launch: bool,
         /// The pane whose stop fails.
         failing_stop: Option<Pane>,
+        /// The folder of the workspace whose removal fails.
+        failing_remove: Option<PathBuf>,
         failing_rehome: bool,
         launched: HashMap<ActorId, Launch>,
         processes: Snapshot,
@@ -1090,6 +1096,10 @@ pub(crate) mod tests {
         }
 
         fn remove_workspace(&mut self, workspace: &Workspace) -> Result<Vec<ChangeId>, HostError> {
+            if self.failing_remove.as_ref() == Some(&workspace.dir) {
+                return Err(HostError("the folder didn't go".to_owned()));
+            }
+
             self.calls
                 .push(Call::RemoveWorkspace(workspace.dir.clone()));
             Ok(sat_on())
@@ -2601,25 +2611,105 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_close_that_fails_partway_keeps_the_actors_it_did_not_close() {
+    fn a_close_whose_stop_fails_goes_on_but_keeps_that_actor_live_and_its_workspace() {
         let mut daemon = new_daemon();
         let orc = orc(&mut daemon, 1);
-        let middle = goblin(&mut daemon, &orc, "middle");
+        let middle = connected(
+            &mut daemon,
+            &orc,
+            "middle",
+            new_workspace(),
+            with_subagents(),
+        );
         let leaf = goblin(&mut daemon, &middle, "leaf");
         daemon.host_mut().failing_stop = Some(pane(&middle));
+        let before = daemon.host().effects().len();
 
         let closed = daemon.from_user(UserCommand::Close(Target::Id(orc)));
 
-        assert!(matches!(closed, Err(Refusal::Host(_))), "{closed:?}");
-        let left: BTreeSet<ActorId> = listed(&mut daemon)
+        let failure = HostError("the terminal didn't stop".to_owned());
+        assert_eq!(closed, Err(Refusal::NotClosed(vec![(middle, failure)])));
+        let statuses: Vec<(ActorId, bool)> = [orc, middle, leaf]
             .iter()
-            .filter(|actor| !actor.status().is_dead())
-            .map(|actor| *actor.id())
+            .map(|id| {
+                (
+                    *id,
+                    find(&mut daemon, id).expect("listed").status().is_dead(),
+                )
+            })
             .collect();
-        assert_eq!(left, BTreeSet::from([orc, middle]));
+        assert_eq!(statuses, [(orc, true), (middle, false), (leaf, true)]);
+        assert!(
+            !daemon.host().effects()[before..]
+                .iter()
+                .any(|call| matches!(call, Call::RemoveWorkspace(_))),
+            "a workspace is removed only after its pane stopped"
+        );
+    }
+
+    #[test]
+    fn a_close_that_failed_can_be_retried_to_close_what_is_left() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let middle = goblin(&mut daemon, &orc, "middle");
+        daemon.host_mut().failing_stop = Some(pane(&middle));
+        daemon
+            .from_user(UserCommand::Close(Target::Id(orc)))
+            .expect_err("the stop fails");
+        daemon.host_mut().failing_stop = None;
+
+        let retried = daemon.from_user(UserCommand::Close(Target::Id(middle)));
+
+        assert_eq!(retried, Ok(Response::Done));
         assert_eq!(
-            find(&mut daemon, &leaf).expect("listed").status(),
+            find(&mut daemon, &middle).expect("listed").status(),
             &Status::Closed
+        );
+    }
+
+    #[test]
+    fn a_close_whose_workspace_removal_fails_closes_the_actor_but_keeps_its_workspace_unremoved() {
+        let mut daemon = new_daemon();
+        let orc = orc(&mut daemon, 1);
+        let owner = connected(&mut daemon, &orc, "owner", new_workspace(), Caps::default());
+        daemon.host_mut().failing_remove = Some(PathBuf::from("/code/repo-owner"));
+
+        let closed = daemon.from_user(UserCommand::Close(Target::Id(orc)));
+
+        let failure = HostError("the folder didn't go".to_owned());
+        assert_eq!(closed, Err(Refusal::NotClosed(vec![(owner, failure)])));
+        let actor = find(&mut daemon, &owner).expect("listed");
+        let Place::Owned(workspace) = actor.place() else {
+            panic!("the owner keeps its workspace");
+        };
+        assert_eq!(
+            (actor.status(), workspace.removed.as_ref()),
+            (&Status::Closed, None)
+        );
+        assert_eq!(
+            find(&mut daemon, &orc).expect("listed").status(),
+            &Status::Closed
+        );
+
+        let before = daemon.host().effects().len();
+        daemon
+            .from_user(UserCommand::Resume(Target::Id(owner)))
+            .expect("the folder is still there");
+
+        assert_eq!(daemon.host().effects()[before..], [Call::Launch(owner)]);
+    }
+
+    #[test]
+    fn a_refusal_to_close_says_each_actor_that_failed_and_why_on_its_own_line() {
+        let refusal = Refusal::NotClosed(vec![
+            (id(1), HostError("the terminal didn't stop".to_owned())),
+            (id(2), HostError("the folder didn't go".to_owned())),
+        ]);
+
+        assert_eq!(
+            refusal.to_string(),
+            "actor 00000000-0000-0000-0000-000000000001 wasn't closed: the terminal didn't stop\n\
+             actor 00000000-0000-0000-0000-000000000002 wasn't closed: the folder didn't go"
         );
     }
 
