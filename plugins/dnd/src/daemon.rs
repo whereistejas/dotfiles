@@ -74,6 +74,58 @@ impl State {
     pub fn messages(&self) -> &[Tracked] {
         &self.messages
     }
+
+    /// The messages for the actor its pi hasn't taken yet, in the order they were sent.
+    fn queued_for<'a>(&'a self, to: &'a ActorId) -> impl Iterator<Item = &'a Tracked> {
+        self.messages.iter().filter(move |tracked| {
+            tracked.envelope.to() == to && tracked.delivery == Delivery::Queued
+        })
+    }
+
+    /// The requests the actor's pi consumed that nobody has replied to.
+    fn unanswered_by<'a>(&'a self, actor: &'a ActorId) -> impl Iterator<Item = &'a Envelope> {
+        self.messages
+            .iter()
+            .filter(move |tracked| {
+                tracked.envelope.to() == actor && tracked.delivery == Delivery::Consumed
+            })
+            .map(|tracked| &tracked.envelope)
+            .filter(|envelope| matches!(envelope.body(), Body::Request { .. }))
+            .filter(|request| !self.is_answered(request.id()))
+    }
+
+    fn is_answered(&self, request: &MessageId) -> bool {
+        self.messages.iter().any(
+            |tracked| matches!(tracked.envelope.body(), Body::Reply { re, .. } if re == request),
+        )
+    }
+
+    /// Whether an input from `from` to the actor is still waiting for its pi to consume it.
+    fn has_unconsumed_input(&self, to: &ActorId, from: Sender) -> bool {
+        self.messages.iter().any(|tracked| {
+            tracked.envelope.to() == to
+                && *tracked.envelope.from() == from
+                && matches!(tracked.envelope.body(), Body::Input { .. })
+                && tracked.delivery != Delivery::Consumed
+        })
+    }
+
+    fn is_tracked(&self, message: &MessageId) -> bool {
+        self.messages
+            .iter()
+            .any(|tracked| tracked.envelope.id() == message)
+    }
+
+    /// The message to the actor with that id.
+    fn sent_to_mut(&mut self, to: &ActorId, message: &MessageId) -> Option<&mut Tracked> {
+        self.messages
+            .iter_mut()
+            .find(|tracked| tracked.envelope.to() == to && tracked.envelope.id() == message)
+    }
+
+    fn drop_messages_to(&mut self, to: &ActorId) {
+        self.messages.retain(|tracked| tracked.envelope.to() != to);
+    }
 }
 
 impl<H: Host> Daemon<H> {
@@ -398,7 +450,7 @@ impl<H: Host> Daemon<H> {
             }
             self.actor_mut(&id).close();
             self.pis.remove(&id);
-            self.drop_messages_to(&id);
+            self.state.drop_messages_to(&id);
         }
 
         Ok(Response::Done)
@@ -425,13 +477,7 @@ impl<H: Host> Daemon<H> {
     fn unregister(&mut self, id: &ActorId) {
         self.state.actors.remove(id);
         self.pis.remove(id);
-        self.drop_messages_to(id);
-    }
-
-    fn drop_messages_to(&mut self, id: &ActorId) {
-        self.state
-            .messages
-            .retain(|tracked| tracked.envelope.to() != id);
+        self.state.drop_messages_to(id);
     }
 }
 
@@ -473,11 +519,7 @@ impl<H: Host> Daemon<H> {
         let supervision = self.told(&id);
         self.host.push(&id, DaemonLine::Supervision(supervision));
 
-        let waiting =
-            self.state.messages.iter().filter(|tracked| {
-                *tracked.envelope.to() == id && tracked.delivery == Delivery::Queued
-            });
-        for tracked in waiting {
+        for tracked in self.state.queued_for(&id) {
             self.host
                 .push(&id, DaemonLine::Deliver(tracked.envelope.clone()));
         }
@@ -505,29 +547,16 @@ impl<H: Host> Daemon<H> {
         };
         settled.settle();
 
-        let owed: Vec<MessageId> = self
+        let replies: Vec<Envelope> = self
             .state
-            .messages
-            .iter()
-            .filter(|tracked| *tracked.envelope.to() == *actor && tracked.delivery == Delivery::Consumed)
-            .filter(|tracked| matches!(tracked.envelope.body(), Body::Request { .. }))
-            .map(|tracked| tracked.envelope.id().clone())
-            .filter(|request| !self.state.messages.iter().any(|tracked| matches!(tracked.envelope.body(), Body::Reply { re, .. } if re == request)))
+            .unanswered_by(actor)
+            .filter_map(|request| {
+                let id = self.host.message_id();
+                request.reply_to(id, outcome.clone(), self.host.now())
+            })
             .collect();
-        for request in owed {
-            let id = self.host.message_id();
-            let request = self
-                .state
-                .messages
-                .iter()
-                .find(|tracked| *tracked.envelope.id() == request)
-                .expect("owed requests are tracked");
-            let reply = request
-                .envelope
-                .reply_to(id, outcome.clone(), self.host.now());
-            if let Some(reply) = reply {
-                self.deliver(reply);
-            }
+        for reply in replies {
+            self.deliver(reply);
         }
 
         let id = self.host.message_id();
@@ -607,12 +636,7 @@ impl<H: Host> Daemon<H> {
         let golem = actor.golem().expect("only golems are ticked");
         let maker = *golem.maker();
         let prompt = golem.prompt().to_owned();
-        let unconsumed = self.state.messages.iter().any(|tracked| {
-            tracked.envelope.to() == id
-                && *tracked.envelope.from() == Sender::Actor(maker)
-                && matches!(tracked.envelope.body(), Body::Input { .. })
-                && tracked.delivery != Delivery::Consumed
-        });
+        let unconsumed = self.state.has_unconsumed_input(id, Sender::Actor(maker));
         let skip = unconsumed || *actor.status() == Status::Running;
 
         self.actor_mut(id).ticked(now);
@@ -799,12 +823,7 @@ impl<H: Host> Daemon<H> {
     /// Names the actors the envelope mentions, tracks it and pushes it if its recipient is
     /// connected. A message id already tracked is not delivered again.
     fn deliver(&mut self, envelope: Envelope) {
-        if self
-            .state
-            .messages
-            .iter()
-            .any(|tracked| tracked.envelope.id() == envelope.id())
-        {
+        if self.state.is_tracked(envelope.id()) {
             return;
         }
         let envelope =
@@ -827,10 +846,7 @@ impl<H: Host> Daemon<H> {
         message: &MessageId,
         delivery: Delivery,
     ) -> Option<&Tracked> {
-        let tracked =
-            self.state.messages.iter_mut().find(|tracked| {
-                tracked.envelope.to() == actor && tracked.envelope.id() == message
-            })?;
+        let tracked = self.state.sent_to_mut(actor, message)?;
         tracked.delivery = delivery;
         Some(tracked)
     }
