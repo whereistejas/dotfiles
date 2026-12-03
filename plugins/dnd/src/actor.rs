@@ -372,8 +372,8 @@ pub struct Workspace {
     pub dir: PathBuf,
     /// The workspace it was added from, where its commits get integrated.
     pub source: PathBuf,
-    /// While closing has it removed, the changes its working copy sat on, which resuming adds it
-    /// back on.
+    /// `None` while the workspace exists. Once closing removes it: the parents of its
+    /// working-copy commit at that moment, so resuming can add it back on them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<Vec<ChangeId>>,
 }
