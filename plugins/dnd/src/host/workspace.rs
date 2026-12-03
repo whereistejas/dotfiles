@@ -3,9 +3,10 @@
 //! [`Workspaces`] adds a sibling `<repo>-<name>` on the source's working-copy commit. In a Rust
 //! repo it clones the source's `target/` (APFS clonefile: instant, no extra disk) and starts a
 //! warm-up build in its own process group, so the actor doesn't wait minutes on a cold build.
-//! Removing a workspace stops that group, updates the workspace if it went stale, forgets it (its
-//! edits stay in its commit), deletes its folder and says which changes its working copy sat on;
-//! restoring adds it back in the same folder on those changes, with the same warm-up.
+//! Removing a workspace first refuses a folder that isn't such a sibling of its source, then stops
+//! the warm-up group, updates the workspace if it went stale, forgets it (its edits stay in its
+//! commit), deletes its folder and says which changes its working copy sat on; restoring adds it
+//! back in the same folder on those changes, with the same warm-up.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -104,6 +105,16 @@ impl Workspaces {
     pub(super) fn remove(&self, workspace: &Workspace) -> Result<Vec<ChangeId>, HostError> {
         let dir = fs::canonicalize(&workspace.dir)
             .map_err(|error| HostError::io(&workspace.dir, error))?;
+        let source = fs::canonicalize(&workspace.source)
+            .map_err(|error| HostError::io(&workspace.source, error))?;
+        if !is_sibling(&dir, &source) {
+            return Err(HostError(format!(
+                "{} isn't a sibling of {}, so it isn't a workspace dnd made",
+                dir.display(),
+                source.display()
+            )));
+        }
+
         let listed = run(
             "jj",
             &dir,
@@ -220,6 +231,20 @@ fn sibling(source: &Path, name: &Name) -> PathBuf {
     let mut dir = source.as_os_str().to_owned();
     dir.push(format!("-{name}"));
     PathBuf::from(dir)
+}
+
+/// Whether `dir` is `<source>-<something>` beside `source`, which is where [`sibling`] puts the
+/// workspaces dnd adds. Both paths are canonical.
+fn is_sibling(dir: &Path, source: &Path) -> bool {
+    let (Some(dir_name), Some(source_name)) = (dir.file_name(), source.file_name()) else {
+        return false;
+    };
+    let dir_name = dir_name.to_string_lossy();
+    let prefix = format!("{}-", source_name.to_string_lossy());
+
+    dir.parent() == source.parent()
+        && dir_name.len() > prefix.len()
+        && dir_name.starts_with(&prefix)
 }
 
 /// Stops the workspace's warm-up build, if it started one and it still runs.

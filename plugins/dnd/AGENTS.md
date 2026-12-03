@@ -32,6 +32,7 @@ stderr.
   each actor it couldn't close cleanly: one whose pane didn't stop stays live (a retry closes it)
   and keeps its workspace, one whose workspace couldn't be removed closes with the workspace not
   marked removed, so a resume launches in the folder that's still there.
+  Removing a workspace refuses a folder that isn't the sibling `<source>-<name>` of its source repo.
 - `list` takes optional filters, all ANDed (`Filter` in `src/command.rs`): `cwd` (an actor's
   folder, or its workspace's source repo, is that folder or under it), `name` (a glob with `*`
   and `?`), `status` (`live`, `running`, `idle`, `dead`) and `under` (an actor's subtree).
