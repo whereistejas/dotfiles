@@ -28,8 +28,7 @@ use std::fmt::{self, Display, Formatter};
 use std::time::SystemTime;
 
 use crate::actor::{
-    Actor, ActorId, Author, CannotFree, Caps, Exit, Name, Pane, Place, Status, Supervision,
-    Workspace,
+    Actor, ActorId, Author, Caps, Exit, Name, Pane, Place, Status, Supervision, Workspace,
 };
 use crate::command::{ActorCommand, Context, Filter, Folder, Model, Spawn, Target, UserCommand};
 use crate::golem::{Golem, Timing};
@@ -418,11 +417,13 @@ impl<H: Host> Daemon<H> {
     fn free(&mut self, by: &ActorId, target: &Target) -> Result<Response, Refusal> {
         let id = self.resolve(target)?;
         self.not_golem(&id)?;
-        self.state.actors[&id].may_free(by)?;
+        if !self.state.actors[&id].may_free(by) {
+            return Err(Refusal::CannotFree);
+        }
         rehome(&mut self.host, &self.state.actors, &id, None)?;
 
         let before = self.told_in_subtree(&id);
-        self.actor_mut(&id).free(by)?;
+        self.actor_mut(&id).free();
         self.retell(before);
         self.notify(&id, Notice::Freed);
 
@@ -915,7 +916,9 @@ impl Display for Refusal {
             Self::NoSuchActor(Target::Id(id)) => write!(f, "no actor has the id {id}"),
             Self::NoSuchActor(Target::Name(name)) => write!(f, "no actor is named \"{name}\""),
             Self::NameTaken(name) => write!(f, "an actor is already named \"{name}\""),
-            Self::CannotFree => CannotFree.fmt(f),
+            Self::CannotFree => {
+                f.write_str("only an actor's parent or the actor itself can free it")
+            }
             Self::NotAncestor => f.write_str("only the user or an actor's ancestor can close it"),
             Self::Dead(id) => write!(f, "actor {id} is dead; resume it first"),
             Self::Alive(id) => write!(f, "actor {id} is still running"),
@@ -933,12 +936,6 @@ impl Display for Refusal {
 }
 
 impl Error for Refusal {}
-
-impl From<CannotFree> for Refusal {
-    fn from(_: CannotFree) -> Self {
-        Self::CannotFree
-    }
-}
 
 impl From<HostError> for Refusal {
     fn from(error: HostError) -> Self {

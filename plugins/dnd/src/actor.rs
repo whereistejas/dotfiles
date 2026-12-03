@@ -260,17 +260,12 @@ impl Actor {
 
 impl Actor {
     /// Only the actor itself or its parent frees it.
-    pub fn may_free(&self, by: &ActorId) -> Result<(), CannotFree> {
-        if *by != self.id && self.parent() != Some(by) {
-            return Err(CannotFree);
-        }
-        Ok(())
+    pub fn may_free(&self, by: &ActorId) -> bool {
+        *by == self.id || self.parent() == Some(by)
     }
 
-    pub fn free(&mut self, by: &ActorId) -> Result<(), CannotFree> {
-        self.may_free(by)?;
+    pub fn free(&mut self) {
         self.supervision = Supervision::Free;
-        Ok(())
     }
 
     pub fn adopt(&mut self, parent: ActorId, caps: Caps) {
@@ -350,18 +345,6 @@ impl Actor {
         }
     }
 }
-
-/// Only an actor's parent, or the actor itself, may free it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CannotFree;
-
-impl Display for CannotFree {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str("only an actor's parent or the actor itself can free it")
-    }
-}
-
-impl Error for CannotFree {}
 
 /// The folder an actor works in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -793,9 +776,12 @@ pub(crate) mod tests {
 
         for (case, by, frees) in cases {
             let mut goblin = goblin_of(1);
-            let freed = goblin.free(&by).is_ok();
+            let allowed = goblin.may_free(&by);
+            if allowed {
+                goblin.free();
+            }
             assert_eq!(
-                (case, freed, goblin.parent().is_none()),
+                (case, allowed, goblin.parent().is_none()),
                 (case, frees, frees)
             );
         }
