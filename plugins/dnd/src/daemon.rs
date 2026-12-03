@@ -993,7 +993,7 @@ pub(crate) mod tests {
 
     use crate::actor::{
         Actor, ActorId, Caps, ChangeId, Exit, Name, Pane, Place, SessionFile, Status, Supervision,
-        Workspace,
+        Tools, Workspace,
     };
     use crate::command::{
         ActorCommand, Context, Filter, Folder, Glob, Model, Spawn, StatusFilter, Target,
@@ -1003,10 +1003,10 @@ pub(crate) mod tests {
     use crate::host::process::{Pid, Snapshot};
     use crate::host::{Host, HostError, Launch};
     use crate::message::{Body, Delivery, Envelope, MessageId, Notice, Outgoing, Sender, WhenBusy};
-    use crate::test_helpers::{answered, id, name};
+    use crate::test_helpers::{actor, answered, id, name};
     use crate::wire::{DaemonLine, Hello, Response};
 
-    use super::{Daemon, Refusal};
+    use super::{Daemon, Refusal, State};
 
     /// Hands out ids 1, 2, 3, … and records what the daemon asked of the world. Its clock stands
     /// at the epoch until a test [advances](FakeHost::advance) it.
@@ -3259,5 +3259,91 @@ pub(crate) mod tests {
         for (case, refusal, expected) in cases {
             assert_eq!((case, refusal.to_string()), (case, expected.to_owned()));
         }
+    }
+
+    /// Every caps value over a small set: force-push, subagents and four tool sets.
+    fn small_caps() -> Vec<Caps> {
+        let tools = [
+            Tools::All,
+            Tools::Only(BTreeSet::from(["read".to_owned()])),
+            Tools::Only(BTreeSet::from(["read".to_owned(), "bash".to_owned()])),
+            Tools::Only(BTreeSet::new()),
+        ];
+
+        let mut all = Vec::new();
+        for force_push in [false, true] {
+            for subagents in [false, true] {
+                for tools in &tools {
+                    all.push(Caps {
+                        force_push,
+                        subagents,
+                        tools: tools.clone(),
+                    });
+                }
+            }
+        }
+        all
+    }
+
+    /// Whether `inner` allows nothing that `outer` doesn't, judged without the code under test.
+    fn allows_no_more(inner: &Caps, outer: &Caps) -> bool {
+        let tools = match (&inner.tools, &outer.tools) {
+            (_, Tools::All) => true,
+            (Tools::All, Tools::Only(_)) => false,
+            (Tools::Only(inner), Tools::Only(outer)) => inner.is_subset(outer),
+        };
+        (!inner.force_push || outer.force_push) && (!inner.subagents || outer.subagents) && tools
+    }
+
+    #[test]
+    fn a_goblin_is_told_caps_within_its_own_and_its_parents_for_every_chain_of_caps() {
+        let all = small_caps();
+        let mut checked = 0;
+
+        for a in &all {
+            for b in &all {
+                for c in &all {
+                    let granted = [a, b, c];
+                    let chain = (1..=4).map(|n| {
+                        let supervision = match n {
+                            1 => Supervision::Free,
+                            n => Supervision::Supervised {
+                                parent: id(n - 1),
+                                caps: granted[usize::try_from(n - 2).expect("a small index")]
+                                    .clone(),
+                            },
+                        };
+                        actor(n, supervision)
+                    });
+                    let daemon =
+                        Daemon::restart(FakeHost::default(), State::new(chain, Vec::new()));
+
+                    let case = (a, b, c);
+                    assert_eq!((&case, daemon.told(&id(1))), (&case, Supervision::Free));
+                    let mut parent_told: Option<Caps> = None;
+                    for (n, granted) in (2..=4).zip(granted) {
+                        let Supervision::Supervised { parent, caps } = daemon.told(&id(n)) else {
+                            panic!("{case:?}: actor {n} isn't told it has a parent");
+                        };
+
+                        assert_eq!((&case, n, parent), (&case, n, id(n - 1)));
+                        assert!(
+                            allows_no_more(&caps, granted),
+                            "{case:?}: actor {n} exceeds its own caps"
+                        );
+                        if let Some(limit) = &parent_told {
+                            assert!(
+                                allows_no_more(&caps, limit),
+                                "{case:?}: actor {n} exceeds its parent's told caps"
+                            );
+                        }
+                        parent_told = Some(caps);
+                        checked += 1;
+                    }
+                }
+            }
+        }
+
+        assert_eq!(checked, 16 * 16 * 16 * 3);
     }
 }
