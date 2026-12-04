@@ -202,9 +202,7 @@ impl<H: Host> Daemon<H> {
             ActorCommand::List(filter) => self.list(&filter),
             ActorCommand::Close(target) => {
                 let id = self.resolve(&target)?;
-                if !self.ancestors(&id).contains(by) {
-                    return Err(Refusal::NotAncestor);
-                }
+                self.may_close(by, &id)?;
                 self.close(&id)
             }
         }
@@ -825,6 +823,26 @@ impl<H: Host> Daemon<H> {
         }
     }
 
+    /// An actor closes its own goblins and golems, and an Orc anyone's, but nobody closes a free
+    /// actor, itself or one of its ancestors.
+    fn may_close(&self, by: &ActorId, id: &ActorId) -> Result<(), Refusal> {
+        let ancestors = self.ancestors(id);
+        if ancestors.contains(by) {
+            return Ok(());
+        }
+        if ancestors.is_empty() {
+            return Err(Refusal::CloseFree);
+        }
+        if id == by || self.ancestors(by).contains(id) {
+            return Err(Refusal::CloseOwnLine);
+        }
+
+        match self.effective_caps(by) {
+            Some(own) if !own.subagents => Err(Refusal::NoSubagents),
+            _ => Ok(()),
+        }
+    }
+
     fn may_grant(&self, by: &ActorId, caps: &Caps) -> Result<(), Refusal> {
         match self.effective_caps(by) {
             None => Ok(()),
@@ -918,15 +936,18 @@ pub enum Refusal {
     NoSuchActor(Target),
     NameTaken(Name),
     CannotFree,
-    /// Only the user or one of its ancestors can close an actor.
-    NotAncestor,
+    /// Only the user closes a free actor.
+    CloseFree,
+    /// An actor can't close itself or one of its ancestors.
+    CloseOwnLine,
     /// Adopt and send need a live actor; resume it first.
     Dead(ActorId),
     /// Resume needs a dead or closed actor, and forget needs the actor and its goblins dead.
     Alive(ActorId),
     /// An actor can't adopt itself or one of its ancestors.
     Cycle,
-    /// Only an Orc spawns or adopts: a free actor, or a goblin with the `subagents` cap.
+    /// Only an Orc spawns, adopts or closes another's goblins: a free actor, or a goblin with the
+    /// `subagents` cap.
     NoSubagents,
     /// A supervised actor can't grant caps it lacks.
     CapsExceeded,
@@ -949,7 +970,8 @@ impl Display for Refusal {
             Self::CannotFree => {
                 f.write_str("only an actor's parent or the actor itself can free it")
             }
-            Self::NotAncestor => f.write_str("only the user or an actor's ancestor can close it"),
+            Self::CloseFree => f.write_str("only the user can close a free actor"),
+            Self::CloseOwnLine => f.write_str("an actor can't close itself or its ancestors"),
             Self::Dead(id) => write!(f, "actor {id} is dead; resume it first"),
             Self::Alive(id) => write!(f, "actor {id} is still running"),
             Self::Cycle => f.write_str("an actor can't adopt itself or its ancestors"),
@@ -2246,29 +2268,54 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_the_user_or_an_ancestor_closes_an_actor() {
+    fn an_orc_closes_any_goblin_or_golem_but_not_a_free_actor_itself_or_its_ancestors() {
         let cases = [
-            ("the user", None, Ok(Response::Done)),
-            ("its grandparent", Some(0), Ok(Response::Done)),
-            ("its parent", Some(1), Ok(Response::Done)),
-            ("itself", Some(2), Err(Refusal::NotAncestor)),
-            ("a stranger", Some(3), Err(Refusal::NotAncestor)),
+            ("the user its leaf", None, 2, Ok(Response::Done)),
+            ("the user an orc", None, 0, Ok(Response::Done)),
+            ("a grandparent its leaf", Some(0), 2, Ok(Response::Done)),
+            ("a parent its leaf", Some(1), 2, Ok(Response::Done)),
+            ("a stranger orc a leaf", Some(3), 2, Ok(Response::Done)),
+            ("a stranger orc a golem", Some(3), 6, Ok(Response::Done)),
+            (
+                "a stranger orc's orc goblin a leaf",
+                Some(4),
+                2,
+                Ok(Response::Done),
+            ),
+            (
+                "a stranger orc's plain goblin a leaf",
+                Some(5),
+                2,
+                Err(Refusal::NoSubagents),
+            ),
+            (
+                "a plain goblin its own golem",
+                Some(5),
+                7,
+                Ok(Response::Done),
+            ),
+            ("a stranger orc an orc", Some(3), 0, Err(Refusal::CloseFree)),
+            ("a leaf itself", Some(2), 2, Err(Refusal::CloseOwnLine)),
+            ("a leaf its parent", Some(2), 1, Err(Refusal::CloseOwnLine)),
         ];
 
-        for (case, by, expected) in cases {
+        for (case, by, target, expected) in cases {
             let mut daemon = new_daemon();
             let orc = orc(&mut daemon, 1);
             let middle = goblin(&mut daemon, &orc, "middle");
             let leaf = goblin(&mut daemon, &middle, "leaf");
             let stranger = orc_peer(&mut daemon);
+            let able = goblin(&mut daemon, &stranger, "able");
+            let plain = connected(&mut daemon, &stranger, "plain", repo(), Caps::default());
+            let golem = make_golem(&mut daemon, &orc, "watch").expect("the golem is made");
+            let plain_golem =
+                make_golem(&mut daemon, &plain, "plain-watch").expect("the golem is made");
+            let actors = [orc, middle, leaf, stranger, able, plain, golem, plain_golem];
 
-            let close = Target::Id(leaf);
+            let close = Target::Id(actors[target]);
             let closed = match by {
                 None => daemon.from_user(UserCommand::Close(close)),
-                Some(n) => daemon.from_actor(
-                    &[orc, middle, leaf, stranger][n],
-                    ActorCommand::Close(close),
-                ),
+                Some(n) => daemon.from_actor(&actors[n], ActorCommand::Close(close)),
             };
             assert_eq!((case, closed), (case, expected));
         }

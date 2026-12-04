@@ -84,7 +84,8 @@ pub enum ActorCommand {
     },
     Peek(Target),
     List(Filter),
-    /// Only an ancestor may.
+    /// An ancestor may, and so may any Orc for a goblin or golem outside its own line; nobody
+    /// but the user closes a free actor.
     Close(Target),
 }
 

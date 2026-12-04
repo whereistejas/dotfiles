@@ -110,8 +110,9 @@ The `tool_call` hook blocks anything else, naming the reason. Its effective caps
 or narrow:
 
 - `tools`: `only` lists the only tools it may call.
-- `subagents`: needed for the `dnd` tool's `spawn` and `adopt`. The daemon refuses them
-  too; the hook only saves the round trip. The other `dnd` actions are always allowed.
+- `subagents`: needed for the `dnd` tool's `spawn` and `adopt`, and for `close` on a goblin
+  or golem outside its own subtree. The daemon refuses them too; the hook only saves the
+  round trip for `spawn` and `adopt`. The other `dnd` actions are always allowed.
 - `force_push`: needed to rewrite or delete a remote branch. A `git push` is forced with
   `-f`, `--force*`, `--mirror`, `--delete`, `-d`, `--prune`, or a refspec starting with
   `+` or `:`. `jj git push` has no force flag and always overwrites like
@@ -229,7 +230,7 @@ model, prompt, timeout, schedule and deadline), of which the extension reads the
 
 The daemon closes a golem at the first of:
 
-- its maker closing it with `close`
+- its maker, or any other Orc, closing it with `close`
 - its maker dying or being closed
 - its deadline, `until` after it was made
 
