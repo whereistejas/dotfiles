@@ -18,4 +18,12 @@ if [ -z "${REX_BLOCK:-}" ] || ! command -v rex > /dev/null; then
     exec nvim "$file"
 fi
 
-exec rex split -b "$REX_BLOCK" --split=below --wait -c "$PWD" -- nvim "$file" > /dev/null
+# Rex doesn't answer nvim's OSC 11 background query, so pass the macOS appearance, which Rex's theme follows.
+background=light
+if [ "$(defaults read -g AppleInterfaceStyle 2> /dev/null)" = Dark ]; then
+    background=dark
+fi
+
+# --shell=none skips starting a login shell for its environment; the Rex server's own environment already has PATH.
+exec rex split -b "$REX_BLOCK" --split=below --wait -c "$PWD" --shell=none -- \
+    "$(command -v nvim)" --cmd "set background=$background" "$file" > /dev/null
