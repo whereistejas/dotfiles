@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# pi's external editor (Ctrl-G): edit FILE in nvim in a new Rex pane below pi's, in the same tab, and block until nvim
+# exits. Inside an nvim terminal, open it in the parent nvim instead (nvim-wait); outside Rex, run nvim in place.
+
+set -euo pipefail
+
+if [ $# -ne 1 ]; then
+    echo "usage: pi-editor FILE" >&2
+    exit 1
+fi
+file=$1
+
+if [ -n "${NVIM:-}" ]; then
+    exec "$(dirname "$0")/nvim-wait" "$file"
+fi
+
+if [ -z "${REX_BLOCK:-}" ] || ! command -v rex > /dev/null; then
+    exec nvim "$file"
+fi
+
+exec rex split -b "$REX_BLOCK" --split=below --wait -c "$PWD" -- nvim "$file" > /dev/null

@@ -26,6 +26,7 @@
     "~/build/dotfiles/plugins/pi-mention"
   ],
   "quietStartup": true,
+  "externalEditor": "pi-editor",
   "tuiMode": "regular",
   "hideThinkingBlock": false,
   "warnings": {
