@@ -60,6 +60,8 @@ covers their shared rules and how to test them.
   them and gives each goblin its own jj workspace (a launchd agent,
   `config/launchd/xyz.whereistejas.dnd.plist`)
 - `pi-dnd` — pi extension that makes a session a dnd actor and adds the `dnd` tool and `/dnd`
+- `pi-kill-clipboard` — copies text deleted in pi's editor (ctrl+w, ctrl+k, ctrl+u, alt+d)
+  to the system clipboard
 - `pi-mention` — `@` completion for jj bookmarks and commits, Neovim LSP symbols and dnd actors
 - `pi-minimal-footer` — one-line pi footer: repo, jj change, session, statuses and tokens
 - `pi-window-title` — sets the terminal title to a short summary of the pi session

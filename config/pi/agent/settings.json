@@ -23,7 +23,8 @@
     "~/build/dotfiles/plugins/pi-dnd",
     "~/build/dotfiles/plugins/pi-window-title",
     "~/build/dotfiles/plugins/pi-minimal-footer",
-    "~/build/dotfiles/plugins/pi-mention"
+    "~/build/dotfiles/plugins/pi-mention",
+    "~/build/dotfiles/plugins/pi-kill-clipboard"
   ],
   "quietStartup": true,
   "externalEditor": "pi-editor",
