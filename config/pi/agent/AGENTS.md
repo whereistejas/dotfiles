@@ -24,9 +24,9 @@ Tone:
 - Never validate or flatter my asks or choices. No "good intuition to check X before Y",
   "great question", "smart to verify Z", "you're right to...". Just answer or do the work
 
-Diagrams: the chat can't render Mermaid. Render every diagram with `mmdc` (pass a puppeteer
-config pointing at the system Chrome) and open the image for me (`open <file>.png`); never
-show Mermaid source alone. For diagrams in documents, also check they render in the target
+Diagrams: pi renders Mermaid in the chat. Put every diagram in a ` ```mermaid ` fenced block
+in the reply; don't render it to an image or open it in Preview. Keep it narrow enough for
+the terminal: a diagram wider than the terminal falls back to its source. For diagrams in documents, also check they render in the target
 renderer (GitLab's Mermaid version) and avoid syntax newer than it.
 
 ## Safety
