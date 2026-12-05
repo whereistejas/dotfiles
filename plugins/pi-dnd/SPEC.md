@@ -212,12 +212,20 @@ reads the golem's session; the conversation is all there, since the golem never 
 
 A golem works under a policy of its own, not under caps, and nothing widens it:
 
-- Read-only: only the tools pi marks `readOnlyHint`, and of the `dnd` tool only `peek` and
-  `list`. pi doesn't mark its own read tools (`read`, `grep`, `find`, `ls`, `ffgrep`, `fffind`,
-  `tool_search`), so they count as read-only too; `codemode`, which can reach any tool, doesn't. The
-  extension sets the active tools to those (`pi.setActiveTools`), and the `tool_call` hook blocks
-  anything else as it does for a goblin. The daemon refuses every command of a golem but `peek` and
-  `list` as well.
+- Read-only: only the tools pi marks `readOnlyHint`, `bash` held to read-only commands, and of the
+  `dnd` tool only `peek` and `list`. pi doesn't mark its own read tools (`read`, `grep`, `find`, `ls`,
+  `ffgrep`, `fffind`, `tool_search`), so they count as read-only too; `codemode`, which can reach any
+  tool, doesn't. The extension sets the active tools to those (`pi.setActiveTools`), and the
+  `tool_call` hook blocks anything else as it does for a goblin. The daemon refuses every command of a
+  golem but `peek` and `list` as well.
+- `bash` is there so a golem can watch CI, MRs and remotes, not only files. Unlike a goblin's
+  policy, which blocks what it knows to write, a golem's is an allowlist: each program must be a
+  reader that prints what it finds (`cat`, `grep`, `rg`, `jq`, `head`, `sort`, `find`, …, with the
+  flags that write a file or run another program barred), or a remote or repo tool used only to read:
+  jj and git reads and `fetch`, gh and glab reads and `api` GETs, curl GETs that print, and kubectl,
+  aws and the skill CLIs' reads. Nothing may go into a file but `/dev/null`, and what the check can't
+  vet is blocked: command substitution, a shell running a script, a program given by path, and
+  environment set for a command.
 - A locked model: on `model_select` to anything but its model, the extension sets it back
   (`pi.setModel`) and says why.
 

@@ -172,7 +172,7 @@ const GOLEM: Supervision = {
 	golem: { maker: ORC, model: "anthropic/claude-haiku-5-5", prompt: "check", timeout: "30s", every: "5m", until: { secs_since_epoch: 7200, nanos_since_epoch: 0 }, next: { secs_since_epoch: 300, nanos_since_epoch: 0 } },
 };
 
-test("a golem calls only the tools pi marks read-only, and of dnd only peek and list", async () => {
+test("a golem calls only read-only tools, bash held to read-only commands, and of dnd only peek and list", async () => {
 	const readOnly = { ...ctx, readOnlyTools: new Set(["mcp__docs__search"]) };
 	const cases: [string, Record<string, unknown>, boolean][] = [
 		["read", { path: "a.txt" }, false],
@@ -184,7 +184,8 @@ test("a golem calls only the tools pi marks read-only, and of dnd only peek and 
 		["dnd", { action: "golem", name: "g", task: "t" }, true],
 		["dnd", { action: "spawn", name: "g", task: "t" }, true],
 		["dnd", {}, true],
-		["bash", { command: "ls" }, true],
+		["bash", { command: "ls" }, false],
+		["bash", { command: "touch a.txt" }, true],
 		["write", { path: path.join(own, "a.txt") }, true],
 		["edit", { path: path.join(own, "a.txt") }, true],
 		["codemode", { script: "1" }, true],
@@ -195,11 +196,91 @@ test("a golem calls only the tools pi marks read-only, and of dnd only peek and 
 		const reason = await blockReason(GOLEM, tool, input, readOnly, dryRuns().run);
 		assert.deepEqual([tool, input, reason !== undefined], [tool, input, blocked]);
 	}
-	assert.match((await blockReason(GOLEM, "bash", { command: "ls" }, readOnly, dryRuns().run)) ?? "", /bash isn't read-only/);
+	assert.match((await blockReason(GOLEM, "codemode", { script: "1" }, readOnly, dryRuns().run)) ?? "", /codemode isn't read-only/);
 	assert.match((await blockReason(GOLEM, "dnd", { action: "send" }, readOnly, dryRuns().run)) ?? "", /dnd send/);
 });
 
-test("a golem is left with the tools pi marks read-only, pi's own read tools and dnd", () => {
+test("a golem runs the commands that watch CI, MRs, remotes and files", async () => {
+	const commands = [
+		`glab mr view 127 -F json | jq '.head_pipeline | {status, web_url}'`,
+		"glab ci status --branch main 2>&1",
+		"glab api projects/1/pipelines/2/jobs --paginate",
+		"gh pr checks 12 && gh run list --limit 5",
+		"gh api repos/o/r/actions/runs",
+		"jj git fetch && jj log -r 'main@origin' --no-graph -T 'commit_id.short()'",
+		"jj op log --limit 3; jj bookmark list --all",
+		"git fetch origin && git log --oneline origin/main -5",
+		"curl -sSL https://example.com/status | jq -r .state",
+		"rg -n TODO src 2>/dev/null | head -20",
+		"cat Cargo.toml | wc -l",
+		"find . -name '*.rs' -newer Cargo.lock | sort | uniq -c",
+		"timeout 10 kubectl get pods -n web",
+		"sleep 5; date",
+		"bash -c 'jj st'",
+		"(cd sub && git status) || echo missing",
+		`grep -c "error|panic" log.txt`,
+		"jq '.[] | select(.n > 1)' pipelines.json",
+		"glab auth status",
+		"jira-cli read REC-1",
+	];
+
+	for (const command of commands) {
+		assert.deepEqual([command, await blockReason(GOLEM, "bash", { command }, ctx, dryRuns().run)], [command, undefined]);
+	}
+});
+
+test("a golem runs no command that writes, reaches out to change something, or that it can't vet", async () => {
+	const commands = [
+		"glab mr merge 127",
+		"gh pr comment 12 -b hi",
+		"glab api -X POST projects/1/pipeline",
+		"jj new",
+		"jj describe -m x",
+		"jj git push",
+		"jj --config ui.diff-formatter=evil diff",
+		"git commit -m x",
+		"git push",
+		"git -c core.fsmonitor=evil status",
+		"git log --output=log.txt",
+		"git branch topic",
+		"git reflog expire --all",
+		"gh auth token",
+		`echo x > "a file.txt"`,
+		"curl -X POST https://example.com",
+		"curl -d x=1 https://example.com",
+		"curl -sSLo out.json https://example.com",
+		"curl -s https://example.com > out.json",
+		"echo x > a.txt",
+		"echo x >> a.txt",
+		"cat a.txt | tee b.txt",
+		"rm -rf target",
+		"mkdir d",
+		"find . -delete",
+		"find . -exec rm {} ;",
+		"fd -x rm",
+		"sort -o out.txt a.txt",
+		"uniq a.txt b.txt",
+		"rg --pre evil x",
+		"sed -i s/a/b/ a.txt",
+		"python3 -c 'print(1)'",
+		"bash script.sh",
+		"./jq .",
+		"cargo build",
+		"ls | xargs rm",
+		"$CMD",
+		"echo $(rm a.txt)",
+		"echo `rm a.txt`",
+		`echo "$(rm a.txt)"`,
+		"GIT_EXTERNAL_DIFF=evil git diff",
+		"env PAGER=evil jj log",
+	];
+
+	for (const command of commands) {
+		assert.deepEqual([command, (await blockReason(GOLEM, "bash", { command }, ctx, dryRuns().run)) !== undefined], [command, true]);
+	}
+});
+
+test("a golem is left with the tools pi marks read-only, pi's own read tools, bash and dnd", () => {
 	const all = [
 		{ name: "read" },
 		{ name: "bash" },
@@ -212,5 +293,5 @@ test("a golem is left with the tools pi marks read-only, pi's own read tools and
 		{ name: "mcp__docs__peek", annotations: { readOnlyHint: false } },
 	];
 
-	assert.deepEqual(golemTools(all), ["read", "ffgrep", "mcp__docs__search", "dnd"]);
+	assert.deepEqual(golemTools(all), ["read", "bash", "ffgrep", "mcp__docs__search", "dnd"]);
 });

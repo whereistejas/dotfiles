@@ -47,7 +47,7 @@ export const TEMP_ROOTS = ["/tmp", "/private/tmp", fs.realpathSync(os.tmpdir())]
  * Why a tool call must be blocked under `supervision`, if it must. A free actor runs under no policy. A supervised one
  * works under the base policy, which allows committing, pushing and MR writes, and writing only inside jj working
  * copies and temporary folders, and gets only what its effective caps add. A golem works under a policy of its own,
- * which no caps widen: read-only tools, and of `dnd` only `peek` and `list`.
+ * which no caps widen: read-only tools, bash held to read-only commands, and of `dnd` only `peek` and `list`.
  */
 export async function blockReason(
 	supervision: Supervision,
@@ -77,10 +77,13 @@ export async function blockReason(
 
 const GOLEM_DND_ACTIONS = new Set(["peek", "list"]);
 
-/** The tools a golem keeps: the ones pi marks read-only, pi's own read tools, and `dnd`, which its policy holds to `peek` and `list`. */
+/**
+ * The tools a golem keeps: the ones pi marks read-only, pi's own read tools, `bash`, which its policy holds to
+ * read-only commands, and `dnd`, which it holds to `peek` and `list`.
+ */
 export function golemTools(tools: { name: string; annotations?: { readOnlyHint?: boolean } }[]): string[] {
-	const readOnly = tools.filter((tool) => READ_ONLY_TOOLS.includes(tool.name) || tool.annotations?.readOnlyHint);
-	return [...readOnly.map((tool) => tool.name), TOOL_NAME];
+	const kept = tools.filter((tool) => READ_ONLY_TOOLS.includes(tool.name) || tool.name === "bash" || tool.annotations?.readOnlyHint);
+	return [...kept.map((tool) => tool.name), TOOL_NAME];
 }
 
 function golemBlock(toolName: string, input: Record<string, unknown>, readOnlyTools: Set<string>): string | undefined {
@@ -88,7 +91,132 @@ function golemBlock(toolName: string, input: Record<string, unknown>, readOnlyTo
 		const action = String(input.action ?? "");
 		return GOLEM_DND_ACTIONS.has(action) ? undefined : `a golem may only peek and list with dnd, not ${action ? `dnd ${action}` : "act"}`;
 	}
+	if (toolName === "bash") return golemBash(String(input.command ?? ""));
 	return READ_ONLY_TOOLS.includes(toolName) || readOnlyTools.has(toolName) ? undefined : `${toolName} isn't read-only`;
+}
+
+/** Programs a golem runs as they come: they only read, and print what they find. Some get their writing flags barred below. */
+const GOLEM_READERS = new Set([
+	"cat", "head", "tail", "wc", "grep", "rg", "jq", "cut", "tr", "column", "sort", "uniq", "find", "fd", "diff", "ls",
+	"echo", "printf", "date", "sleep", "true", "false", "test", "[", "pwd", "cd", "basename", "dirname", "realpath", "which",
+]);
+/** The flags that make a reader write a file or run another program. */
+const GOLEM_BARRED_FLAGS: Record<string, RegExp> = {
+	sort: /^(-[^-]*o|--output)/,
+	find: /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/,
+	fd: /^(-[^-]*[xX]|--exec)/,
+	rg: /^--pre/,
+	curl: /^(-[^-]*[oODc]|--(output|remote-name|dump-header|cookie-jar|trace|stderr|libcurl))/,
+	git: /^(-c|--config-env|--output|--exec-path|-O|--open-files-in-pager)/,
+	jj: /^(--config|--tool)/,
+};
+/** Programs that reach a remote service or a repo; `checkProgram` (or the jj check here) keeps them to reads. */
+const GOLEM_REMOTES = new Set(["git", "jj", "gh", "glab", "curl", "kubectl", "aws", ...SKILL_CLIS]);
+/** A goblin's git reads, but for `reflog`, whose `expire` and `delete` drop history. */
+const GOLEM_GIT_READ = new Set([...GIT_READ].filter((sub) => sub !== "reflog"));
+const JJ_READ = new Set(["log", "show", "diff", "status", "st", "evolog", "interdiff", "root", "help", "version"]);
+/** jj's command groups, with the subcommands of each that only read; `git fetch` only brings the remote's state in. */
+const JJ_READ_GROUPS: Record<string, Set<string>> = {
+	op: new Set(["log", "show", "diff"]),
+	bookmark: new Set(["list", "l"]),
+	tag: new Set(["list", "l"]),
+	file: new Set(["show", "list", "annotate"]),
+	config: new Set(["get", "list", "path"]),
+	workspace: new Set(["list", "root"]),
+	git: new Set(["fetch"]),
+};
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/**
+ * Why a golem may not run a shell command, if it may not. Unlike a goblin's policy this is an allowlist: every program
+ * must be a known reader, or a known remote or repo tool used only to read; nothing may go into a file but
+ * `/dev/null`; and what it can't vet (command substitution, programs given by path, environment set for a command)
+ * is barred.
+ */
+function golemBash(command: string): string | undefined {
+	const segments = golemSegments(command.replace(/\d*[<>]&(\d+|-)/g, ""));
+	if (segments === undefined) return "a golem runs no command substitution";
+
+	for (const segment of segments) {
+		// A quoted redirect target blanks to "" too, which no allowed target matches.
+		const unquoted = segment.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
+		for (const [, target] of unquoted.matchAll(/>>?\s*([^\s<>]*)/g)) {
+			if (!["/dev/null", "/dev/stdout", "/dev/stderr"].includes(target)) {
+				return `\`${segment}\`: redirects into ${target || "a file"}, and a golem writes nothing`;
+			}
+		}
+
+		const tokens = tokenize(segment);
+		const words = unwrap(tokens);
+		if (words.length === 0) continue;
+		if (tokens.slice(0, tokens.indexOf(words[0])).some((word) => ASSIGNMENT.test(word))) {
+			return `\`${segment}\`: a golem sets no environment for a command`;
+		}
+
+		const reason = golemProgram(words[0], words.slice(1));
+		if (reason) return `\`${segment}\`: ${reason}`;
+	}
+	return undefined;
+}
+
+function golemProgram(program: string, args: string[]): string | undefined {
+	if (program.includes("/")) return `${program} is given by path, and a golem runs only the programs it knows`;
+	if (SHELLS.has(program)) {
+		const script = args[args.indexOf("-c") + 1];
+		return args.includes("-c") && script !== undefined ? golemBash(script) : `${program} runs a script a golem can't vet`;
+	}
+	if (!GOLEM_READERS.has(program) && !GOLEM_REMOTES.has(program)) return `${program} isn't among the read-only programs a golem runs`;
+
+	const barred = args.find((arg) => GOLEM_BARRED_FLAGS[program]?.test(arg));
+	if (barred) return `${program} ${barred} writes a file or runs another program`;
+	if (program === "uniq" && args.filter((arg) => !arg.startsWith("-")).length > 1) return "uniq writes its second operand";
+	switch (program) {
+		case "jj": {
+			const [sub, sub2] = afterOptions(args, JJ_VALUE_FLAGS);
+			const reads = sub !== undefined && (JJ_READ.has(sub) || JJ_READ_GROUPS[sub]?.has(sub2 ?? ""));
+			return reads ? undefined : `jj ${[sub, sub2].filter(Boolean).join(" ")} isn't a read`;
+		}
+		case "git": {
+			const sub = subcommand(args, GIT_VALUE_FLAGS);
+			return sub && GOLEM_GIT_READ.has(sub) ? undefined : `git ${sub ?? ""} isn't a read`;
+		}
+		case "gh":
+		case "glab": {
+			const [noun, verb] = afterOptions(args, ["-R", "--repo"]);
+			if (noun === "auth" && verb !== "status") return `${program} auth ${verb ?? ""} logs in or out, or prints a token`;
+		}
+	}
+	return GOLEM_REMOTES.has(program) ? checkProgram(program, args, "/", [], false) : undefined;
+}
+
+/**
+ * The simple commands in a shell command line, split on its control operators and parentheses outside quotes, or
+ * `undefined` when it substitutes a command (`$(...)` or backticks) outside single quotes.
+ */
+function golemSegments(command: string): string[] | undefined {
+	const segments: string[] = [];
+	let current = "";
+	let quote: "'" | '"' | undefined;
+
+	for (let i = 0; i < command.length; i++) {
+		const char = command[i];
+		if (quote !== "'" && (char === "`" || (char === "$" && command[i + 1] === "("))) return undefined;
+		if (quote) {
+			if (char === quote) quote = undefined;
+			current += char;
+		} else if (char === "'" || char === '"') {
+			quote = char;
+			current += char;
+		} else if (";&|()\n".includes(char)) {
+			segments.push(current);
+			current = "";
+		} else {
+			current += char;
+		}
+	}
+	segments.push(current);
+
+	return segments.map((segment) => segment.trim()).filter(Boolean);
 }
 
 /**
